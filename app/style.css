@@ -108,7 +108,8 @@ h2 small { font: 500 14px var(--body); color: var(--dim); }
 .tag.rest { color: var(--dim); border-color: currentColor; }
 .tag.done { color: var(--blue); border-color: currentColor; }
 .tag.mine { background: var(--ball); color: var(--ball-ink); border-color: var(--ball); }
-.warn { border-left: 3px solid var(--warn); background: rgba(242, 204, 91, .08); color: #f4e3b0; border-radius: 4px 12px 12px 4px; padding: 10px 12px; font-size: 14px; margin-bottom: 8px; }
+.warn { display: flex; gap: 10px; background: rgba(242, 204, 91, .09); border: 1px solid rgba(242, 204, 91, .28); color: #f4e3b0; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 8px; }
+.warn::before { content: "!"; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--warn); color: var(--board); font: 700 14px/20px var(--cond); text-align: center; margin-top: 1px; }
 
 /* ---------- controlli */
 input[type=search], input[type=number], select { background: var(--panel2); border: 1px solid transparent; border-radius: 12px; padding: 11px 12px; width: 100%; font-size: 16px; }
