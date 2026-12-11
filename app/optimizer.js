@@ -1,0 +1,130 @@
+// Dunkest Coach - calcolo del valore dei giocatori nella giornata e ottimizzatore di formazione.
+// Nessuna dipendenza: usato dall'app e dai test (node).
+
+export const ROLE_LABEL = { G: "Guardia", A: "Ala", C: "Centro" };
+
+/**
+ * Valore atteso di ogni giocatore della rosa nella giornata.
+ * data: data.json; roster: [{pid, role}]; turns: ["YYYY-MM-DD", ...]; settings: impostazioni lega.
+ * Restituisce [{pid, role, name, team, value, played, resting, games:[...] }]
+ */
+export function giornataValues(data, roster, turns, settings) {
+  const games = data.games || [];
+  return roster.map(({ pid, role }) => {
+    const p = data.players[pid];
+    if (!p) return { pid, role, name: "?", team: "?", value: 0, played: false, resting: false, games: [], missing: true };
+    const proj = data.projections[pid] || [];
+    const out = { pid, role, name: p.name, team: p.team, value: 0, played: false, resting: false, games: [], player: p };
+    for (const date of turns) {
+      for (const g of games.filter(g => g.date === date && (g.home === p.team || g.away === p.team))) {
+        const opp = g.home === p.team ? g.away : g.home;
+        if (g.status === "STATUS_FINAL") {
+          const l = (p.log || []).find(x => x.gid === g.id);
+          const fpt = l && !l.dnp ? l.fpt : 0;
+          out.games.push({ date, opp, gid: g.id, final: true, fpt, dnp: !l || l.dnp });
+          out.value += fpt;
+          out.played = true;
+        } else {
+          const pr = proj.find(x => x.gid === g.id);
+          const exp = pr ? pr.exp : 0;
+          out.games.push({ date, opp, gid: g.id, final: false, exp, proj: pr,
+                           live: g.status !== "STATUS_SCHEDULED" });
+          out.value += exp;
+          if (g.status !== "STATUS_SCHEDULED") out.played = true; // partita iniziata: non più spostabile
+        }
+      }
+    }
+    if (out.games.length === 0) {
+      out.resting = true;
+      out.value = settings.restAverage ? (p.avg || 0) : 0;
+    }
+    out.value = Math.round(out.value * 10) / 10;
+    return out;
+  });
+}
+
+function combos(arr, k) {
+  const res = [];
+  const rec = (start, acc) => {
+    if (acc.length === k) { res.push(acc.slice()); return; }
+    for (let i = start; i <= arr.length - (k - acc.length); i++) { acc.push(arr[i]); rec(i + 1, acc); acc.pop(); }
+  };
+  rec(0, []);
+  return res;
+}
+
+/**
+ * Trova la formazione migliore.
+ * vals: output di giornataValues; lineup (facoltativo): formazione attuale salvata su Dunkest
+ *   {starters:[pid], sixth:pid, bench:[pid], captain:pid} - conta solo per chi ha già giocato.
+ * Regole Dunkest: chi ha già giocato non può entrare in quintetto/6° uomo dalla panchina,
+ * un titolare che ha giocato può solo restare titolare o scendere in panchina (prende il 50%),
+ * il capitano si può cambiare solo con uno che non ha ancora giocato.
+ */
+export function optimize(vals, settings, lineup = null) {
+  const slotOf = {};
+  if (lineup) {
+    (lineup.starters || []).forEach(id => (slotOf[id] = "S"));
+    if (lineup.sixth) slotOf[lineup.sixth] = "6";
+    (lineup.bench || []).forEach(id => (slotOf[id] = "B"));
+  }
+  const locked = v => v.played && lineup;
+  const canStart = v => !locked(v) || slotOf[v.pid] === "S";
+  const canSixth = v => !locked(v) || slotOf[v.pid] === "6";
+  const canBench = v => !locked(v) || slotOf[v.pid] === "B" || slotOf[v.pid] === "S";
+  const mustSixth = v => locked(v) && slotOf[v.pid] === "6";
+  const mustStartOrBench = v => locked(v) && slotOf[v.pid] === "S";
+  const canCaptain = v => !v.resting && (!v.played || (lineup && lineup.captain === v.pid));
+
+  const capX = settings.captainMult, sixX = settings.sixthMult, benX = settings.benchMult;
+  const nBench = settings.benchSize;
+  const results = [];
+
+  for (const f of settings.formations) {
+    const [g, a, c] = f.split("-").map(Number);
+    const pool = r => vals.filter(v => v.role === r && canStart(v));
+    const cg = combos(pool("G"), g), ca = combos(pool("A"), a), cc = combos(pool("C"), c);
+    if (!cg.length || !ca.length || !cc.length) continue;
+    let best = null;
+    for (const G of cg) for (const A of ca) for (const C of cc) {
+      const starters = [...G, ...A, ...C];
+      const sIds = new Set(starters.map(v => v.pid));
+      let rest = vals.filter(v => !sIds.has(v.pid)).sort((x, y) => y.value - x.value);
+      // 6° uomo
+      let sixth = rest.find(mustSixth) || rest.find(canSixth) || null;
+      if (sixth) rest = rest.filter(v => v !== sixth);
+      // panchina: prima i titolari già scesi in campo che escono, poi i migliori
+      const forced = rest.filter(mustStartOrBench);
+      if (forced.length > nBench) continue;
+      const bench = [...forced];
+      for (const v of rest) {
+        if (bench.length >= nBench) break;
+        if (!bench.includes(v) && canBench(v)) bench.push(v);
+      }
+      const tribune = rest.filter(v => !bench.includes(v));
+      // capitano
+      const capCands = starters.filter(canCaptain);
+      const captain = capCands.length ? capCands.reduce((m, v) => (v.value > m.value ? v : m)) : null;
+      const total = starters.reduce((s, v) => s + v.value, 0)
+        + (captain ? (capX - 1) * captain.value : 0)
+        + (sixth ? sixX * sixth.value : 0)
+        + bench.reduce((s, v) => s + benX * v.value, 0);
+      if (!best || total > best.total) best = { formation: f, starters, captain, sixth, bench, tribune, total };
+    }
+    if (best) results.push(best);
+  }
+  results.sort((x, y) => y.total - x.total);
+  results.forEach(r => (r.total = Math.round(r.total * 10) / 10));
+  return results; // [0] = migliore, poi le alternative per modulo
+}
+
+/** Punteggio atteso di una formazione data (per confrontare con quella attuale). */
+export function scoreLineup(vals, settings, lineup) {
+  const by = Object.fromEntries(vals.map(v => [v.pid, v]));
+  const val = id => (by[id] ? by[id].value : 0);
+  let t = (lineup.starters || []).reduce((s, id) => s + val(id), 0);
+  if (lineup.captain && by[lineup.captain] && !by[lineup.captain].resting) t += (settings.captainMult - 1) * val(lineup.captain);
+  if (lineup.sixth) t += settings.sixthMult * val(lineup.sixth);
+  t += (lineup.bench || []).reduce((s, id) => s + settings.benchMult * val(id), 0);
+  return Math.round(t * 10) / 10;
+}

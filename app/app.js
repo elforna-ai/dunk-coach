@@ -1,0 +1,356 @@
+import { giornataValues, optimize, scoreLineup, ROLE_LABEL } from "./optimizer.js";
+
+// ------------------------------------------------------------------ stato
+const LS = "dunkcoach.v1";
+const DEFAULT_SETTINGS = {
+  captainMult: 2, sixthMult: 1, benchMult: 0.5, benchSize: 4, restAverage: true,
+  formations: ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"], // Guardie-Ali-Centri
+};
+// Rosa iniziale (dagli screenshot): cognome, squadra, ruolo Dunkest, posto nella formazione salvata
+const SEED = [
+  ["Diabate", "CHA", "C", "S"], ["James", "PHI", "A", "S", "cap"], ["Wagner", "ORL", "A", "S"],
+  ["Daniels", "ATL", "G", "S"], ["Thompson", "HOU", "G", "S"], ["Thompson", "DET", "A", "6"],
+  ["Coward", "MEM", "G", "B"], ["McDaniels", "MIN", "A", "B"], ["Sabonis", "SAC", "C", "B"], ["Mitchell", "MIA", "G", "B"],
+  ["Banchero", "ORL", "A", "T"], ["Edwards", "MIN", "G", "T"], ["Cunningham", "DET", "G", "T"], ["Flagg", "DAL", "A", "T"],
+  ["Mara", "OKC", "C", "T"], ["Edgecombe", "PHI", "G", "T"], ["Zubac", "IND", "C", "T"], ["Bailey", "UTA", "A", "T"],
+  ["Sarr", "WAS", "C", "T"],
+];
+
+let state = loadState();
+let data = null;
+
+function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS));
+    if (s) return { ...s, settings: { ...DEFAULT_SETTINGS, ...s.settings } };
+  } catch (e) { /* stato nuovo */ }
+  return { settings: { ...DEFAULT_SETTINGS }, roster: null, turns: [], lineup: null, tab: "form", playersDate: null, roleFilter: "" };
+}
+const save = () => localStorage.setItem(LS, JSON.stringify(state));
+
+// ------------------------------------------------------------------ utilità
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const norm = s => String(s).normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const usToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+const addDays = (d, n) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const fmtDate = d => new Date(d + "T12:00:00Z").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const pct = f => { const v = Math.round((f - 1) * 100); return v === 0 ? "0%" : (v > 0 ? "+" : "") + v + "%"; };
+const cls = f => (f > 1.005 ? "pos" : f < 0.995 ? "neg" : "");
+const shortName = n => { const p = String(n).split(" "); return p.length > 1 ? p.slice(1).join(" ") : n; };
+
+function seedRoster() {
+  const roster = [], lineup = { starters: [], sixth: null, bench: [], captain: null }, missing = [];
+  for (const [sur, team, role, slot, cap] of SEED) {
+    const hit = Object.entries(data.players).find(([, p]) => p.team === team && norm(p.name).split(" ").pop() === norm(sur));
+    if (!hit) { missing.push(`${sur} (${team})`); continue; }
+    const pid = hit[0];
+    roster.push({ pid, role });
+    if (slot === "S") lineup.starters.push(pid);
+    if (slot === "6") lineup.sixth = pid;
+    if (slot === "B") lineup.bench.push(pid);
+    if (cap) lineup.captain = pid;
+  }
+  state.roster = roster;
+  state.lineup = lineup;
+  state.seedMissing = missing;
+  save();
+}
+
+function gameDates() {
+  const t = usToday();
+  return [...new Set((data.games || []).map(g => g.date))].filter(d => d >= addDays(t, -3) && d <= addDays(t, 12)).sort();
+}
+
+function ensureTurns() {
+  const dates = gameDates();
+  const t = usToday();
+  const valid = state.turns.filter(d => dates.includes(d));
+  if (!valid.length || valid[valid.length - 1] < addDays(t, -1)) {
+    state.turns = dates.filter(d => d >= t).slice(0, 2);
+  } else state.turns = valid;
+  save();
+}
+
+function injTag(p) {
+  if (!p || !p.injury) return p && p.missed >= 3 ? `<span class="tag dtd">ASSENTE ${p.missed}</span>` : "";
+  const s = p.injury.status;
+  return s === "Out" || s === "Suspension" ? `<span class="tag out">${s === "Out" ? "OUT" : "SQUAL."}</span>` : `<span class="tag dtd">${esc(s)}</span>`;
+}
+
+function matchText(v) {
+  if (v.resting) return "riposo";
+  return v.games.map(g => (g.final ? `✓ ${g.opp} ${g.fpt}` : `${g.proj && g.proj.home ? "vs" : "@"} ${g.opp}`)).join(" · ");
+}
+
+// ------------------------------------------------------------------ viste
+function render() {
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === state.tab));
+  if (!data) { $("#view").innerHTML = `<div class="card muted">Caricamento dati…</div>`; return; }
+  ({ form: viewForm, players: viewPlayers, roster: viewRoster, settings: viewSettings })[state.tab]();
+}
+
+function viewForm() {
+  ensureTurns();
+  const S = state.settings;
+  const vals = giornataValues(data, state.roster, state.turns, S);
+  const anyPlayed = vals.some(v => v.played);
+  const res = optimize(vals, S, anyPlayed ? state.lineup : null);
+  const best = res[0];
+  const by = Object.fromEntries(vals.map(v => [v.pid, v]));
+  const current = state.lineup && state.lineup.starters.length ? scoreLineup(vals, S, state.lineup) : null;
+
+  let h = `<h2>Giornata · turni (date USA)</h2><div class="chips">`;
+  for (const d of gameDates()) {
+    const i = state.turns.indexOf(d);
+    h += `<button class="chip ${i >= 0 ? "on" : ""}" data-turn="${d}">${i >= 0 ? `<b>T${i + 1}</b>` : ""}${fmtDate(d)}</button>`;
+  }
+  h += `</div><div class="small muted" style="margin:4px 4px 0">Tocca le date che fanno parte della giornata Dunkest. Le partite USA si giocano la notte italiana successiva.</div>`;
+
+  if (state.seedMissing && state.seedMissing.length)
+    h += `<div class="warn" style="margin-top:10px">Non ho trovato nei dati: ${esc(state.seedMissing.join(", "))}. Aggiungili dalla scheda Rosa.</div>`;
+
+  if (!best) { $("#view").innerHTML = h + `<div class="card">Nessuna formazione valida con la rosa attuale.</div>`; bindForm(); return; }
+
+  h += `<div class="card summary" style="margin-top:12px"><div><div class="muted small">Formazione consigliata · modulo ${best.formation}</div>
+        <div class="big">${best.total} <span class="small muted">FPT attesi</span></div></div>`;
+  if (current != null) {
+    const d = Math.round((best.total - current) * 10) / 10;
+    h += `<div style="text-align:right"><div class="small muted">la tua attuale</div><div><b>${current}</b></div>
+          <div class="small delta ${d > 0 ? "good" : ""}">${d > 0 ? "+" + d + " cambiando" : "già ottimale"}</div></div>`;
+  }
+  h += `</div>`;
+
+  const warnings = [];
+  for (const v of [...best.starters, best.sixth].filter(Boolean)) {
+    const inj = v.player && v.player.injury;
+    if (inj && inj.status !== "Out") warnings.push(`${v.name}: ${inj.status} — controlla prima della partita`);
+    if (v.missing) warnings.push(`Giocatore senza dati in rosa`);
+  }
+  const restIn = [...best.starters, best.sixth].filter(v => v && v.resting);
+  if (restIn.length && S.restAverage)
+    warnings.push(`${restIn.map(v => shortName(v.name)).join(", ")}: squadra a riposo, conta la media stagionale (regola ufficiale Dunkest, anche se infortunato). Se nella vostra lega non vale, disattivala in Regole.`);
+  if (anyPlayed) warnings.push("Giornata in corso: i vincoli Dunkest (chi ha già giocato non può entrare) sono applicati alla tua formazione attuale.");
+  for (const w of warnings) h += `<div class="warn">${esc(w)}</div>`;
+
+  const card = v => `<div class="pc" data-pid="${v.pid}"><div class="nm"><i>${v.role}</i>${esc(shortName(v.name))}</div>
+      <div class="vl">${v.value}</div><div class="mt">${esc(matchText(v))}</div>
+      ${best.captain && best.captain.pid === v.pid ? `<div class="cap">C</div>` : ""}</div>`;
+  const line = r => best.starters.filter(v => v.role === r).map(card).join("");
+  h += `<div class="court"><div class="line">${line("C")}</div><div class="line">${line("A")}</div><div class="line">${line("G")}</div></div>`;
+
+  const item = (v, extra = "") => `<div class="it" data-pid="${v.pid}"><div class="role">${v.role}</div>
+      <div class="grow"><div>${esc(v.name)} ${injTag(v.player)}${v.resting ? '<span class="tag rest">RIPOSO</span>' : ""}${v.played ? '<span class="tag done">GIOCATO</span>' : ""}</div>
+      <div class="small muted">${esc(v.team)} · ${esc(matchText(v))}${extra}</div></div><div class="val">${v.value}</div></div>`;
+  h += `<h2>6° uomo (${Math.round(S.sixthMult * 100)}%)</h2><div class="card list">${best.sixth ? item(best.sixth) : "—"}</div>`;
+  h += `<h2>Panchina (${Math.round(S.benchMult * 100)}%)</h2><div class="card list">${best.bench.map(v => item(v)).join("") || "—"}</div>`;
+  h += `<h2>Tribuna</h2><div class="card list">${best.tribune.map(v => item(v)).join("") || "—"}</div>`;
+
+  h += `<h2>Altri moduli</h2><div class="card list">${res.map(r => `<div class="it"><div class="grow">${r.formation}
+        <span class="small muted">· cap. ${esc(r.captain ? shortName(r.captain.name) : "—")}</span></div><div class="val">${r.total}</div></div>`).join("")}</div>`;
+
+  h += `<h2>Formazione salvata su Dunkest</h2><div class="card">
+        <div class="small muted" style="margin-bottom:8px">Serve a turno in corso: chi ha già giocato resta vincolato al suo posto.</div>
+        <button class="btn sec" id="copyBest">Ho schierato quella consigliata</button>
+        <details style="margin-top:10px"><summary class="small">Modifica a mano</summary><div class="list">${lineupEditor(by)}</div></details></div>`;
+
+  $("#view").innerHTML = h;
+  bindForm(best);
+}
+
+function lineupEditor(by) {
+  const L = state.lineup || { starters: [], bench: [], sixth: null, captain: null };
+  const slot = pid => (L.starters.includes(pid) ? "S" : L.sixth === pid ? "6" : L.bench.includes(pid) ? "B" : "T");
+  return state.roster.map(({ pid, role }) => {
+    const v = by[pid]; const s = slot(pid);
+    return `<div class="it"><div class="role">${role}</div><div class="grow">${esc(v ? v.name : pid)}</div>
+      <button class="chip ${L.captain === pid ? "on" : ""}" data-cap="${pid}">C</button>
+      <select class="mini" data-slot="${pid}">${[["S", "Titolare"], ["6", "6° uomo"], ["B", "Panchina"], ["T", "Tribuna"]]
+        .map(([k, l]) => `<option value="${k}" ${k === s ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+  }).join("");
+}
+
+function bindForm(best) {
+  document.querySelectorAll("[data-turn]").forEach(b => b.onclick = () => {
+    const d = b.dataset.turn;
+    state.turns = state.turns.includes(d) ? state.turns.filter(x => x !== d) : [...state.turns, d].sort();
+    if (!state.turns.length) state.turns = [d];
+    save(); render();
+  });
+  document.querySelectorAll("[data-pid]").forEach(el => el.onclick = () => openPlayer(el.dataset.pid));
+  const cb = $("#copyBest");
+  if (cb && best) cb.onclick = () => {
+    state.lineup = { starters: best.starters.map(v => v.pid), sixth: best.sixth && best.sixth.pid,
+                     bench: best.bench.map(v => v.pid), captain: best.captain && best.captain.pid };
+    save(); render();
+  };
+  document.querySelectorAll("[data-slot]").forEach(sel => sel.onchange = () => {
+    const pid = sel.dataset.slot, L = state.lineup;
+    L.starters = L.starters.filter(x => x !== pid); L.bench = L.bench.filter(x => x !== pid);
+    if (L.sixth === pid) L.sixth = null;
+    if (sel.value === "S") L.starters.push(pid);
+    if (sel.value === "B") L.bench.push(pid);
+    if (sel.value === "6") L.sixth = pid;
+    save(); render();
+  });
+  document.querySelectorAll("[data-cap]").forEach(b => b.onclick = () => { state.lineup.captain = b.dataset.cap; save(); render(); });
+}
+
+function viewPlayers() {
+  const dates = gameDates().filter(d => d >= usToday());
+  if (!state.playersDate || !dates.includes(state.playersDate)) state.playersDate = dates[0];
+  const d = state.playersDate;
+  const mine = new Set((state.roster || []).map(r => r.pid));
+  const roleOf = Object.fromEntries((state.roster || []).map(r => [r.pid, r.role]));
+  const q = norm(state.q || "");
+  const rows = [];
+  for (const [pid, prs] of Object.entries(data.projections)) {
+    const p = data.players[pid];
+    for (const pr of prs.filter(x => x.date === d)) {
+      const role = roleOf[pid] || (p.pos === "F" ? "A" : p.pos);
+      if (state.roleFilter && role !== state.roleFilter) continue;
+      if (q && !norm(p.name).includes(q) && !norm(p.team).includes(q)) continue;
+      rows.push({ pid, p, pr, role });
+    }
+  }
+  rows.sort((a, b) => b.pr.exp - a.pr.exp);
+  let h = `<h2>Proiezioni per data</h2><div class="chips">${dates.map(x => `<button class="chip ${x === d ? "on" : ""}" data-pd="${x}">${fmtDate(x)}</button>`).join("")}</div>
+    <div class="row" style="margin:10px 0"><input type="search" id="q" placeholder="Cerca giocatore o squadra" value="${esc(state.q || "")}"></div>
+    <div class="seg" style="margin-bottom:10px">${[["", "Tutti"], ["G", "Guardie"], ["A", "Ali"], ["C", "Centri"]].map(([k, l]) =>
+      `<button data-rf="${k}" class="${state.roleFilter === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="card list">`;
+  h += rows.slice(0, 120).map(({ pid, p, pr, role }) => `<div class="it" data-pid="${pid}"><div class="role">${role}</div>
+      <div class="grow"><div>${esc(p.name)} ${mine.has(pid) ? '<span class="tag mine">MIO</span>' : ""}${injTag(p)}</div>
+      <div class="small muted">${esc(p.team)} ${pr.home ? "vs" : "@"} ${esc(pr.opp)} · media ${p.avg} · ${p.minProj}'</div></div>
+      <div class="val">${pr.exp}</div></div>`).join("") || `<div class="muted">Nessuna partita.</div>`;
+  $("#view").innerHTML = h + `</div>`;
+  document.querySelectorAll("[data-pd]").forEach(b => b.onclick = () => { state.playersDate = b.dataset.pd; save(); render(); });
+  document.querySelectorAll("[data-rf]").forEach(b => b.onclick = () => { state.roleFilter = b.dataset.rf; save(); render(); });
+  document.querySelectorAll("[data-pid]").forEach(el => el.onclick = () => openPlayer(el.dataset.pid));
+  const qi = $("#q");
+  qi.oninput = () => { state.q = qi.value; clearTimeout(qi._t); qi._t = setTimeout(() => { render(); const n = $("#q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+}
+
+function viewRoster() {
+  const inRoster = new Set(state.roster.map(r => r.pid));
+  let h = `<h2>La mia rosa (${state.roster.length})</h2><div class="card list">`;
+  for (const r of ["G", "A", "C"]) {
+    for (const { pid, role } of state.roster.filter(x => x.role === r)) {
+      const p = data.players[pid];
+      h += `<div class="it"><div class="grow" data-pid="${pid}"><div>${esc(p ? p.name : pid)} ${injTag(p)}</div>
+        <div class="small muted">${esc(p ? p.team : "")} · media ${p ? p.avg : "-"} FPT · ${p ? p.min : "-"}'</div></div>
+        <select class="mini" data-role="${pid}">${["G", "A", "C"].map(x => `<option ${x === role ? "selected" : ""}>${x}</option>`).join("")}</select>
+        <button class="chip" data-del="${pid}">✕</button></div>`;
+    }
+  }
+  h += `</div><h2>Aggiungi giocatore</h2><input type="search" id="add" placeholder="Nome giocatore (es. Jokic)" value="${esc(state.addQ || "")}"><div class="card list" style="margin-top:8px">`;
+  const q = norm(state.addQ || "");
+  if (q.length >= 2) {
+    const hits = Object.entries(data.players).filter(([pid, p]) => !inRoster.has(pid) && norm(p.name).includes(q)).slice(0, 12);
+    h += hits.map(([pid, p]) => `<div class="it"><div class="grow">${esc(p.name)}<div class="small muted">${esc(p.team)} · ${p.pos} · media ${p.avg}</div></div>
+      <button class="btn small" data-add="${pid}">Aggiungi</button></div>`).join("") || `<div class="muted">Nessun risultato</div>`;
+  } else h += `<div class="muted small">Scrivi almeno 2 lettere.</div>`;
+  $("#view").innerHTML = h + `</div>`;
+  document.querySelectorAll("[data-role]").forEach(s => s.onchange = () => { state.roster.find(r => r.pid === s.dataset.role).role = s.value; save(); render(); });
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+    const pid = b.dataset.del;
+    state.roster = state.roster.filter(r => r.pid !== pid);
+    if (state.lineup) {
+      const L = state.lineup;
+      L.starters = L.starters.filter(x => x !== pid); L.bench = L.bench.filter(x => x !== pid);
+      if (L.sixth === pid) L.sixth = null; if (L.captain === pid) L.captain = null;
+    }
+    save(); render();
+  });
+  document.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
+    const p = data.players[b.dataset.add];
+    state.roster.push({ pid: b.dataset.add, role: p.pos === "F" ? "A" : p.pos });
+    state.addQ = ""; save(); render();
+  });
+  document.querySelectorAll("[data-pid]").forEach(el => el.onclick = () => openPlayer(el.dataset.pid));
+  const a = $("#add");
+  a.oninput = () => { state.addQ = a.value; clearTimeout(a._t); a._t = setTimeout(() => { render(); const n = $("#add"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+}
+
+function viewSettings() {
+  const S = state.settings;
+  const num = (k, label, step) => `<div class="set"><div>${label}</div><input type="number" step="${step}" data-set="${k}" value="${S[k]}"></div>`;
+  const ALL = ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"];
+  let h = `<h2>Regole della lega</h2><div class="card">
+    ${num("captainMult", "Moltiplicatore capitano", 0.1)}
+    ${num("sixthMult", "6° uomo (1 = 100%)", 0.05)}
+    ${num("benchMult", "Panchina (0.5 = 50%)", 0.05)}
+    ${num("benchSize", "Giocatori in panchina", 1)}
+    <div class="set"><div>Squadra a riposo: prende la sua media<div class="small muted">Regola ufficiale Dunkest</div></div>
+      <input type="checkbox" data-chk="restAverage" ${S.restAverage ? "checked" : ""}></div></div>
+    <h2>Moduli ammessi (Guardie-Ali-Centri)</h2><div class="card">${ALL.map(f =>
+      `<div class="set"><div>${f}</div><input type="checkbox" data-form="${f}" ${S.formations.includes(f) ? "checked" : ""}></div>`).join("")}</div>
+    <h2>Dati</h2><div class="card small">
+      <div class="kv"><span>Aggiornati</span><span>${esc(data.generatedAt.replace("T", " "))}</span></div>
+      <div class="kv"><span>Giocatori</span><span>${Object.keys(data.players).length}</span></div>
+      <div class="kv"><span>Fonte</span><span>ESPN (box score, quote, infortuni)</span></div>
+      <p class="muted">Punteggio: punti +1, rimb. dif. +1, rimb. off. +1,25, assist +1,5, recuperi +1,5, perse −1,5, stoppate +1,5, tiri e liberi sbagliati −1, bonus triple 3/4/5+, doppie/triple doppie +5/+10, quintetto +1, vittoria +5%.</p>
+      <button class="btn sec" id="reseed">Ripristina rosa e formazione iniziali</button></div>`;
+  $("#view").innerHTML = h;
+  document.querySelectorAll("[data-set]").forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S[i.dataset.set] = v; save(); } });
+  document.querySelectorAll("[data-chk]").forEach(i => i.onchange = () => { S[i.dataset.chk] = i.checked; save(); });
+  document.querySelectorAll("[data-form]").forEach(i => i.onchange = () => {
+    S.formations = ALL.filter(f => document.querySelector(`[data-form="${f}"]`).checked); save();
+  });
+  $("#reseed").onclick = () => { if (confirm("Ripristinare la rosa iniziale?")) { seedRoster(); state.tab = "form"; render(); } };
+}
+
+// ------------------------------------------------------------------ scheda giocatore
+function openPlayer(pid) {
+  const p = data.players[pid];
+  if (!p) return;
+  const role = (state.roster.find(r => r.pid === pid) || {}).role || (p.pos === "F" ? "A" : p.pos);
+  const prs = (data.projections[pid] || []).slice(0, 4);
+  let h = `<div class="row"><div class="grow"><div class="big" style="font-size:22px">${esc(p.name)}</div>
+      <div class="muted">${esc(p.team)} · ${ROLE_LABEL[role]} ${injTag(p)}</div></div><button class="ghost" id="close">✕</button></div>`;
+  if (p.injury) h += `<div class="warn" style="margin-top:10px">${esc(p.injury.status)}: ${esc(p.injury.comment)}</div>`;
+  h += `<div class="card" style="margin-top:10px">
+      <div class="kv"><span>Media FPT stagione</span><span>${p.avg} (${p.gp} partite)</span></div>
+      <div class="kv"><span>Rendimento recente</span><span>${p.rate} FPT/min</span></div>
+      <div class="kv"><span>Minuti previsti</span><span>${p.minProj}' (media ${p.min}')</span></div>
+      <div class="kv"><span>Parte titolare</span><span>${Math.round(p.startP * 100)}%</span></div>
+      <div class="kv"><span>Variabilità (dev. std.)</span><span>±${p.sd}</span></div></div>`;
+  for (const pr of prs) {
+    const x = pr.parts;
+    h += `<h2>${fmtDate(pr.date)} · ${pr.home ? "vs" : "@"} ${esc(pr.opp)} → ${pr.exp} FPT</h2><div class="card">
+      <div class="kv"><span>Base (rendimento × minuti)</span><span>${x.base}</span></div>
+      <div class="kv"><span>Difesa ${esc(pr.opp)} contro il ruolo ${x.dvpRank ? `(${x.dvpRank}ª su 30 per FPT concessi)` : ""}</span><span class="${cls(x.dvp)}">${pct(x.dvp)}</span></div>
+      <div class="kv"><span>Quote: punti previsti squadra ${x.teamTotal ? `(${x.teamTotal})` : "(non ancora disponibili)"}</span><span class="${cls(x.vegas)}">${pct(x.vegas)}</span></div>
+      <div class="kv"><span>Storico contro ${esc(pr.opp)} ${x.h2hGames ? `(${x.h2hGames.length} partite: ${x.h2hGames.map(g => g.fpt).join(", ")})` : "(nessuna partita)"}</span><span class="${cls(x.h2h)}">${pct(x.h2h)}</span></div>
+      <div class="kv"><span>Rischio partita a senso unico</span><span class="${cls(x.blowout)}">${pct(x.blowout)}</span></div>
+      <div class="kv"><span>Probabilità vittoria (+5%)</span><span>${Math.round(x.pWin * 100)}%</span></div>
+      <div class="kv"><span>Disponibilità</span><span class="${x.avail < 1 ? "neg" : ""}">${Math.round(x.avail * 100)}%</span></div>
+      <div class="kv"><span>Se gioca</span><span>${pr.ifPlays} FPT</span></div></div>`;
+  }
+  h += `<h2>Ultime partite</h2><div class="card"><table class="games">${[...p.log].reverse().map(l =>
+      `<tr><td>${fmtDate(l.date)}</td><td>${l.home ? "vs" : "@"} ${esc(l.opp)}</td><td class="muted">${l.dnp ? "non ha giocato" : l.min + "'"}</td><td>${l.dnp ? "–" : l.fpt}</td></tr>`).join("")}</table></div>`;
+  $("#sheet .sheet-body").innerHTML = h;
+  $("#sheet").classList.remove("hidden");
+  $("#close").onclick = closeSheet;
+}
+const closeSheet = () => $("#sheet").classList.add("hidden");
+$("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
+
+// ------------------------------------------------------------------ avvio
+async function loadData() {
+  $("#refresh").textContent = "…";
+  try {
+    const r = await fetch("data.json?t=" + Date.now(), { cache: "no-store" });
+    data = await r.json();
+  } catch (e) {
+    if (!data) { $("#view").innerHTML = `<div class="card">Impossibile caricare i dati. Sei offline?</div>`; return; }
+  } finally { $("#refresh").textContent = "↻"; }
+  if (!state.roster) seedRoster();
+  render();
+}
+
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; save(); window.scrollTo(0, 0); render(); });
+$("#refresh").onclick = loadData;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+render();
+loadData();
