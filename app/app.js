@@ -52,6 +52,13 @@ const addDays = (d, n) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x
 const fmtDate = d => new Date(d + "T12:00:00Z").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const pct = f => { const v = Math.round((f - 1) * 100); return v === 0 ? "0%" : (v > 0 ? "+" : "") + v + "%"; };
 const cls = f => (f > 1.005 ? "pos" : f < 0.995 ? "neg" : "");
+// foto rotonda con iniziali di riserva e lettera del ruolo
+const avatar = (pid, name, role) => `<span class="av"><span>${esc(initials(name))}</span><span class="ph"><img src="${headshot(pid)}" alt="" loading="lazy" onerror="this.remove()"></span>${role ? `<i>${role}</i>` : ""}</span>`;
+// mezzo campo disegnato col gesso (canestro in alto)
+const COURT_SVG = `<svg viewBox="0 0 300 330" preserveAspectRatio="none" aria-hidden="true">
+  <path d="M8 8H292V322H8Z"/><path d="M110 8V128H190V8"/><circle cx="150" cy="128" r="32"/>
+  <path d="M30 8V78A132 132 0 0 0 270 78V8"/><path d="M135 26H165"/><circle cx="150" cy="34" r="7"/>
+  <path d="M112 322A38 38 0 0 1 188 322"/></svg>`;
 const shortName = n => { const p = String(n).split(" "); return p.length > 1 ? p.slice(1).join(" ") : n; };
 
 // Trova un giocatore per cognome e squadra (ignora Jr., III, ecc.)
@@ -101,9 +108,9 @@ function ensureTurns() {
 }
 
 function injTag(p) {
-  if (!p || !p.injury) return p && p.missed >= 3 ? `<span class="tag dtd">ASSENTE ${p.missed}</span>` : "";
+  if (!p || !p.injury) return p && p.missed >= 3 ? `<span class="tag dtd">fuori da ${p.missed} gare</span>` : "";
   const s = p.injury.status;
-  return s === "Out" || s === "Suspension" ? `<span class="tag out">${s === "Out" ? "OUT" : "SQUAL."}</span>` : `<span class="tag dtd">${esc(s)}</span>`;
+  return s === "Out" || s === "Suspension" ? `<span class="tag out">${s === "Out" ? "out" : "squalificato"}</span>` : `<span class="tag dtd">${esc(s)}</span>`;
 }
 
 function matchText(v) {
@@ -128,24 +135,24 @@ function viewForm() {
   const by = Object.fromEntries(vals.map(v => [v.pid, v]));
   const current = state.lineup && state.lineup.starters.length ? scoreLineup(vals, S, state.lineup) : null;
 
-  let h = `<h2>Giornata · turni (date USA)</h2><div class="chips">`;
+  let h = `<h2>Giornata <small>tocca i turni</small></h2><div class="chips">`;
   for (const d of gameDates()) {
     const i = state.turns.indexOf(d);
     h += `<button class="chip ${i >= 0 ? "on" : ""}" data-turn="${d}">${i >= 0 ? `<b>T${i + 1}</b>` : ""}${fmtDate(d)}</button>`;
   }
-  h += `</div><div class="small muted" style="margin:4px 4px 0">Tocca le date che fanno parte della giornata Dunkest. Le partite USA si giocano la notte italiana successiva.</div>`;
+  h += `</div><div class="hint">Date USA: le partite si giocano la notte italiana successiva.</div>`;
 
   if (state.seedMissing && state.seedMissing.length)
     h += `<div class="warn" style="margin-top:10px">Non ho trovato nei dati: ${esc(state.seedMissing.join(", "))}. Aggiungili dalla scheda Rosa.</div>`;
 
   if (!best) { $("#view").innerHTML = h + `<div class="card">Nessuna formazione valida con la rosa attuale.</div>`; bindForm(); return; }
 
-  h += `<div class="card summary" style="margin-top:12px"><div><div class="muted small">Formazione consigliata · modulo ${best.formation}</div>
-        <div class="big">${best.total} <span class="small muted">FPT attesi</span></div></div>`;
+  h += `<div class="score"><div><div class="num">${best.total}</div>
+        <div class="lbl">punti attesi con il modulo <b>${best.formation}</b></div></div>`;
   if (current != null) {
     const d = Math.round((best.total - current) * 10) / 10;
-    h += `<div style="text-align:right"><div class="small muted">la tua attuale</div><div><b>${current}</b></div>
-          <div class="small delta ${d > 0 ? "good" : ""}">${d > 0 ? "+" + d + " cambiando" : "già ottimale"}</div></div>`;
+    h += `<div class="cmp">la tua attuale<b>${current}</b>
+          <span class="delta ${d > 0 ? "good" : ""}">${d > 0 ? "+" + d + " cambiando" : "già la migliore"}</span></div>`;
   }
   h += `</div>`;
 
@@ -161,23 +168,24 @@ function viewForm() {
   if (anyPlayed) warnings.push("Giornata in corso: i vincoli Dunkest (chi ha già giocato non può entrare) sono applicati alla tua formazione attuale.");
   for (const w of warnings) h += `<div class="warn">${esc(w)}</div>`;
 
-  const card = v => `<div class="pc" data-pid="${v.pid}"><div class="nm"><i>${v.role}</i>${esc(shortName(v.name))}</div>
-      <div class="vl">${v.value}</div><div class="mt">${esc(matchText(v))}</div>
-      ${best.captain && best.captain.pid === v.pid ? `<div class="cap">C</div>` : ""}</div>`;
+  const card = v => { const isCap = best.captain && best.captain.pid === v.pid;
+    return `<div class="pc ${isCap ? "cap" : ""}" data-pid="${v.pid}">${isCap ? `<div class="badge" title="Capitano">C</div>` : ""}
+      <div class="mag"><span>${esc(initials(v.name))}</span><img src="${headshot(v.pid)}" alt="" onerror="this.remove()"></div>
+      <div class="nm">${esc(shortName(v.name))}</div><div class="vl">${v.value}</div><div class="mt">${v.role} · ${esc(matchText(v))}</div></div>`; };
   const line = r => best.starters.filter(v => v.role === r).map(card).join("");
-  h += `<div class="court"><div class="line">${line("C")}</div><div class="line">${line("A")}</div><div class="line">${line("G")}</div></div>`;
+  h += `<div class="court">${COURT_SVG}<div class="line">${line("C")}</div><div class="line">${line("A")}</div><div class="line">${line("G")}</div></div>`;
 
-  const item = (v, extra = "") => `<div class="it" data-pid="${v.pid}"><div class="role">${v.role}</div>
-      <div class="grow"><div>${esc(v.name)} ${injTag(v.player)}${v.resting ? '<span class="tag rest">RIPOSO</span>' : ""}${v.played ? '<span class="tag done">GIOCATO</span>' : ""}</div>
+  const item = (v, extra = "") => `<div class="it" data-pid="${v.pid}">${avatar(v.pid, v.name, v.role)}
+      <div class="grow"><div class="nm2">${esc(v.name)} ${injTag(v.player)}${v.resting ? '<span class="tag rest">riposo</span>' : ""}${v.played ? '<span class="tag done">giocato</span>' : ""}</div>
       <div class="small muted">${esc(v.team)} · ${esc(matchText(v))}${extra}</div></div><div class="val">${v.value}</div></div>`;
-  h += `<h2>6° uomo (${Math.round(S.sixthMult * 100)}%)</h2><div class="card list">${best.sixth ? item(best.sixth) : "—"}</div>`;
-  h += `<h2>Panchina (${Math.round(S.benchMult * 100)}%)</h2><div class="card list">${best.bench.map(v => item(v)).join("") || "—"}</div>`;
-  h += `<h2>Tribuna</h2><div class="card list">${best.tribune.map(v => item(v)).join("") || "—"}</div>`;
+  h += `<h2>Sesto uomo <small>${Math.round(S.sixthMult * 100)}%</small></h2><div class="card list">${best.sixth ? item(best.sixth) : "—"}</div>`;
+  h += `<h2>Panchina <small>${Math.round(S.benchMult * 100)}%</small></h2><div class="card list">${best.bench.map(v => item(v)).join("") || "—"}</div>`;
+  h += `<h2>Tribuna <small>0%</small></h2><div class="card list">${best.tribune.map(v => item(v)).join("") || "—"}</div>`;
 
   h += `<h2>Altri moduli</h2><div class="card list">${res.map(r => `<div class="it"><div class="grow">${r.formation}
-        <span class="small muted">· cap. ${esc(r.captain ? shortName(r.captain.name) : "—")}</span></div><div class="val">${r.total}</div></div>`).join("")}</div>`;
+        <span class="small muted">capitano ${esc(r.captain ? shortName(r.captain.name) : "—")}</span></div><div class="val">${r.total}</div></div>`).join("")}</div>`;
 
-  h += `<h2>Formazione salvata su Dunkest</h2><div class="card">
+  h += `<h2>Formazione salvata su Dunkest</h2><div class="card pad">
         <div class="small muted" style="margin-bottom:8px">Serve a turno in corso: chi ha già giocato resta vincolato al suo posto.</div>
         <button class="btn sec" id="copyBest">Ho schierato quella consigliata</button>
         <details style="margin-top:10px"><summary class="small">Modifica a mano</summary><div class="list">${lineupEditor(by)}</div></details></div>`;
@@ -242,13 +250,13 @@ function viewPlayers() {
     }
   }
   rows.sort((a, b) => b.pr.exp - a.pr.exp);
-  let h = `<h2>Proiezioni per data</h2><div class="chips">${dates.map(x => `<button class="chip ${x === d ? "on" : ""}" data-pd="${x}">${fmtDate(x)}</button>`).join("")}</div>
+  let h = `<h2>Proiezioni <small>per data</small></h2><div class="chips">${dates.map(x => `<button class="chip ${x === d ? "on" : ""}" data-pd="${x}">${fmtDate(x)}</button>`).join("")}</div>
     <div class="row" style="margin:10px 0"><input type="search" id="q" placeholder="Cerca giocatore o squadra" value="${esc(state.q || "")}"></div>
     <div class="seg" style="margin-bottom:10px">${[["", "Tutti"], ["G", "Guardie"], ["A", "Ali"], ["C", "Centri"]].map(([k, l]) =>
       `<button data-rf="${k}" class="${state.roleFilter === k ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="card list">`;
-  h += rows.slice(0, 120).map(({ pid, p, pr, role }) => `<div class="it" data-pid="${pid}"><div class="role">${role}</div>
-      <div class="grow"><div>${esc(p.name)} ${mine.has(pid) ? '<span class="tag mine">MIO</span>' : ""}${injTag(p)}</div>
+  h += rows.slice(0, 120).map(({ pid, p, pr, role }) => `<div class="it" data-pid="${pid}">${avatar(pid, p.name, role)}
+      <div class="grow"><div class="nm2">${esc(p.name)} ${mine.has(pid) ? '<span class="tag mine">mio</span>' : ""}${injTag(p)}</div>
       <div class="small muted">${esc(p.team)} ${pr.home ? "vs" : "@"} ${esc(pr.opp)} · media ${p.avg} · ${p.minProj}'</div></div>
       <div class="val">${pr.exp}</div></div>`).join("") || `<div class="muted">Nessuna partita.</div>`;
   $("#view").innerHTML = h + `</div>`;
@@ -293,18 +301,18 @@ function viewFreeAgents() {
   }
   const rp = repl && data.players[repl];
 
-  let h = `<h2>Free agent · sostituzione per infortunio</h2>
+  let h = `<h2>Free agent <small>sostituzione per infortunio</small></h2>
     <div class="seg" style="margin-bottom:10px">${[["G", "Guardie"], ["A", "Ali"], ["C", "Centri"]].map(([k, l]) =>
       `<button data-far="${k}" class="${role === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    <div class="card"><div class="small muted" style="margin-bottom:6px">Al posto di</div>
+    <div class="card pad"><div class="small muted" style="margin-bottom:6px">Al posto di</div>
       <select id="faRepl">${myRole.map(r => { const p = data.players[r.pid];
         return `<option value="${r.pid}" ${r.pid === repl ? "selected" : ""}>${esc(p.name)} · ${formValue(p, true)}${isOut(p) ? " · OUT" : ""}</option>`; }).join("")}</select>
       ${rp ? `<div class="small muted" style="margin-top:8px">${isOut(rp) ? `${esc(rp.name)} è fermo: ${esc(rp.injury.comment)}` : `${esc(rp.name)} è disponibile: la sostituzione vale solo per infortuni gravi.`}</div>` : ""}
     </div>
     <div class="small muted" style="margin:0 4px 8px">Guadagno = punti in più a giornata della tua formazione migliore, con la forma attuale. Ruoli secondo ESPN: verifica quello Dunkest.</div>
     <div class="card list">`;
-  h += fa.map(({ pid, p, value, gain }) => `<div class="it"><div class="grow" data-pid="${pid}"><div>${esc(p.name)} ${injTag(p)}</div>
-      <div class="small muted">${esc(p.team)} · forma ${value} · media ${p.avg} · ${p.minProj}'</div></div>
+  h += fa.map(({ pid, p, value, gain }) => `<div class="it">${avatar(pid, p.name, role)}<div class="grow" data-pid="${pid}"><div class="nm2">${esc(p.name)} ${injTag(p)}</div>
+      <div class="small muted">${esc(p.team)} · forma ${value} · media ${p.avg}</div></div>
       <div class="val ${gain > 0 ? "pos" : "muted"}" style="min-width:56px">${gain > 0 ? "+" : ""}${gain}</div>
       <button class="chip" data-take="${pid}" title="Già preso da un'altra squadra">✕</button></div>`).join("") || `<div class="muted">Nessun free agent.</div>`;
   h += `</div><div class="small muted" style="margin:0 4px">✕ = già preso da un'altra squadra della lega (si ripristina in Regole).</div>`;
@@ -317,11 +325,11 @@ function viewFreeAgents() {
 
 function viewRoster() {
   const inRoster = new Set(state.roster.map(r => r.pid));
-  let h = `<h2>La mia rosa (${state.roster.length})</h2><div class="card list">`;
+  let h = `<h2>La mia rosa <small>${state.roster.length} giocatori</small></h2><div class="card list">`;
   for (const r of ["G", "A", "C"]) {
     for (const { pid, role } of state.roster.filter(x => x.role === r)) {
       const p = data.players[pid];
-      h += `<div class="it"><div class="grow" data-pid="${pid}"><div>${esc(p ? p.name : pid)} ${injTag(p)}</div>
+      h += `<div class="it">${avatar(pid, p ? p.name : "?", "")}<div class="grow" data-pid="${pid}"><div class="nm2">${esc(p ? p.name : pid)} ${injTag(p)}</div>
         <div class="small muted">${esc(p ? p.team : "")} · media ${p ? p.avg : "-"} FPT · ${p ? p.min : "-"}'</div></div>
         <select class="mini" data-role="${pid}">${["G", "A", "C"].map(x => `<option ${x === role ? "selected" : ""}>${x}</option>`).join("")}</select>
         <button class="chip" data-del="${pid}">✕</button></div>`;
@@ -379,7 +387,7 @@ function viewSettings() {
     ${num("benchSize", "Giocatori in panchina", 1)}
     <div class="set"><div>Squadra a riposo: prende la sua media<div class="small muted">Regola ufficiale Dunkest</div></div>
       <input type="checkbox" data-chk="restAverage" ${S.restAverage ? "checked" : ""}></div></div>
-    <h2>Moduli ammessi (Guardie-Ali-Centri)</h2><div class="card">${ALL.map(f =>
+    <h2>Moduli ammessi <small>guardie-ali-centri</small></h2><div class="card">${ALL.map(f =>
       `<div class="set"><div>${f}</div><input type="checkbox" data-form="${f}" ${S.formations.includes(f) ? "checked" : ""}></div>`).join("")}</div>
     <h2>Dati</h2><div class="card small">
       <div class="kv"><span>Aggiornati</span><span>${esc(data.generatedAt.replace("T", " "))}</span></div>
@@ -424,7 +432,7 @@ function openPlayer(pid) {
         <div class="prof-name">${esc(p.name)}</div>
         <div class="row small" style="gap:6px;margin-top:4px">
           <img class="logo" src="${teamLogo(p.team)}" alt="" onerror="this.remove()">
-          <span>${esc(p.team)} · ${ROLE_LABEL[role]}</span>${mine ? '<span class="tag mine">MIO</span>' : ""}${injTag(p)}</div>
+          <span>${esc(p.team)} · ${ROLE_LABEL[role]}</span>${mine ? '<span class="tag mine">mio</span>' : ""}${injTag(p)}</div>
       </div><button class="ghost" id="close" aria-label="Chiudi">✕</button></div>`;
   if (p.injury) h += `<div class="warn" style="margin-top:12px">${esc(p.injury.status)}: ${esc(p.injury.comment)}</div>`;
 
@@ -436,7 +444,7 @@ function openPlayer(pid) {
   const played = p.log.filter(l => !l.dnp);
   if (played.length) {
     const max = Math.max(...played.map(l => l.fpt), p.avg, 1);
-    h += `<h2>Andamento FPT · ultime ${p.log.length} partite</h2><div class="card"><div class="spark">${p.log.map(l =>
+    h += `<h2>Andamento <small>ultime ${p.log.length} partite</small></h2><div class="card pad"><div class="spark">${p.log.map(l =>
       l.dnp ? `<div class="bar dnp" title="non ha giocato"></div>`
             : `<div class="bar ${l.fpt >= p.avg ? "up" : "down"}" style="height:${Math.max(4, (100 * l.fpt) / max)}%" title="${esc(l.opp)} ${l.fpt}"></div>`).join("")}
       <div class="avgline" style="bottom:${(100 * p.avg) / max}%"></div></div>
@@ -444,7 +452,7 @@ function openPlayer(pid) {
   }
 
   // medie stagionali
-  h += `<h2>Medie stagione · ${p.gp} partite (${s.gs ?? 0} da titolare)</h2><div class="tiles">
+  h += `<h2>Medie stagione <small>${p.gp} partite, ${s.gs ?? 0} da titolare</small></h2><div class="tiles">
       ${tile(s.pts, "punti")}${tile(s.reb, "rimbalzi")}${tile(s.ast, "assist")}${tile(s.stl, "recuperi")}
       ${tile(s.blk, "stoppate")}${tile(s.to, "perse")}${tile(p.min + "'", "minuti")}${tile(s.tpm, "triple")}
       ${tile(s.fgPct != null ? s.fgPct + "%" : null, "tiro dal campo")}${tile(s.tpPct != null ? s.tpPct + "%" : null, "da tre")}
@@ -460,7 +468,7 @@ function openPlayer(pid) {
   // proiezioni
   for (const pr of (data.projections[pid] || []).slice(0, 4)) {
     const x = pr.parts;
-    h += `<h2>${fmtDate(pr.date)} · ${pr.home ? "vs" : "@"} ${esc(pr.opp)} → ${pr.exp} FPT</h2><div class="card">
+    h += `<h2>${fmtDate(pr.date)} ${pr.home ? "vs" : "@"} ${esc(pr.opp)} <small>${pr.exp} FPT previsti</small></h2><div class="card">
       <div class="kv"><span>Base<div class="small muted">rendimento × minuti previsti</div></span><span>${x.base}</span></div>
       ${x.absMin ? `<div class="kv"><span>Compagni assenti<div class="small muted">minuti in più previsti</div></span><span class="pos">+${x.absMin}'</span></div>` : ""}
       ${factorRow(`Difesa ${esc(pr.opp)} sul ruolo`, x.dvpRank ? `${x.dvpRank}ª su 30 per punti concessi` : "", x.dvp)}

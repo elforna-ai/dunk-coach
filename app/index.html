@@ -7,24 +7,27 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dunk Coach">
-<meta name="theme-color" content="#121212">
+<meta name="theme-color" content="#17211c">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
 <title>Dunk Coach</title>
 </head>
 <body>
 <header class="top">
-  <div class="brand">Dunk Coach</div>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f28c28"/><path d="M2 12h20M12 2v20M5 5c3 3 3 11 0 14M19 5c-3 3-3 11 0 14" fill="none" stroke="#1b1209" stroke-width="1.4"/></svg>Dunk Coach</div>
   <button id="refresh" class="ghost" aria-label="Aggiorna dati">↻</button>
 </header>
 <main id="view"></main>
 <nav class="tabs">
-  <button data-tab="form" class="on"><span>🏀</span>Formazione</button>
-  <button data-tab="players"><span>📊</span>Giocatori</button>
-  <button data-tab="roster"><span>👥</span>Rosa</button>
-  <button data-tab="fa"><span>🔄</span>Free agent</button>
-  <button data-tab="settings"><span>⚙️</span>Regole</button>
+  <button data-tab="form" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M8 4v5a4 4 0 0 0 8 0V4"/><circle cx="12" cy="15.5" r="2.2"/></svg>Formazione</button>
+  <button data-tab="players"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M10 20V5M15 20v-8M20 20V8"/></svg>Giocatori</button>
+  <button data-tab="roster"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.4 3-5.3 6-5.3s5.4 1.9 6 5.3"/><path d="M16 5.2a3 3 0 0 1 0 5.6M18 14.9c1.6.7 2.7 2.4 3 5.1"/></svg>Rosa</button>
+  <button data-tab="fa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5"/></svg>Free agent</button>
+  <button data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Regole</button>
 </nav>
 <div id="sheet" class="sheet hidden"><div class="sheet-body"></div></div>
 <script type="module" src="app.js"></script>
