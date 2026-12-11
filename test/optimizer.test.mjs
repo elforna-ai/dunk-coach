@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { optimize, scoreLineup } from "../app/optimizer.js";
+import { optimize, scoreLineup, reserveRoles } from "../app/optimizer.js";
 
 const S = { captainMult: 2, sixthMult: 1, benchMult: 0.5, benchSize: 4, restAverage: true,
             formations: ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"] };
@@ -59,4 +59,27 @@ test("un giocatore a riposo non può essere capitano", () => {
   const vals = roster.map(v => (v.pid === "a1" ? { ...v, resting: true, value: 60 } : v));
   const [best] = optimize(vals, S);
   assert.notEqual(best.captain.pid, "a1");
+});
+
+test("i 10 schierati sono sempre 4 guardie, 4 ali e 2 centri", () => {
+  // rosa sbilanciata: tante guardie forti, che non devono finire tutte in panchina
+  const vals = [
+    P("g1", "G", 50), P("g2", "G", 48), P("g3", "G", 46), P("g4", "G", 44), P("g5", "G", 42), P("g6", "G", 40),
+    P("a1", "A", 30), P("a2", "A", 20), P("a3", "A", 15), P("a4", "A", 10), P("a5", "A", 5),
+    P("c1", "C", 30), P("c2", "C", 20), P("c3", "C", 10),
+  ];
+  for (const r of optimize(vals, S)) {
+    const ten = [...r.starters, r.sixth, ...r.bench];
+    const count = x => ten.filter(v => v.role === x).length;
+    assert.deepEqual([count("G"), count("A"), count("C")], [4, 4, 2], r.formation);
+    const q = reserveRoles(r.formation);
+    const res = [r.sixth, ...r.bench];
+    assert.equal(res.filter(v => v.role === "G").length, q.G, r.formation);
+    assert.ok(!r.tribune.some(v => ten.includes(v)));
+  }
+});
+
+test("con 1-3-1 le riserve sono 3 guardie, 1 ala e 1 centro", () => {
+  assert.deepEqual(reserveRoles("1-3-1"), { G: 3, A: 1, C: 1 });
+  assert.deepEqual(reserveRoles("1-2-2"), { G: 3, A: 2, C: 0 });
 });

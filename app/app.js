@@ -1,4 +1,4 @@
-import { giornataValues, optimize, scoreLineup, ROLE_LABEL } from "./optimizer.js";
+import { giornataValues, optimize, scoreLineup, reserveRoles, LINEUP_ROLES, ROLE_LABEL } from "./optimizer.js";
 
 // ------------------------------------------------------------------ stato
 const LS = "dunkcoach.v1";
@@ -107,6 +107,10 @@ function ensureTurns() {
   save();
 }
 
+// es. {G:3, A:1, C:1} → "3 guardie, 1 ala, 1 centro"
+const roleCount = q => [["G", "guardia", "guardie"], ["A", "ala", "ali"], ["C", "centro", "centri"]]
+  .filter(([k]) => q[k] > 0).map(([k, one, many]) => `${q[k]} ${q[k] === 1 ? one : many}`).join(", ").replace(/, ([^,]*)$/, " e $1");
+
 function injTag(p) {
   if (!p || !p.injury) return p && p.missed >= 3 ? `<span class="tag dtd">fuori da ${p.missed} gare</span>` : "";
   const s = p.injury.status;
@@ -165,6 +169,13 @@ function viewForm() {
   const restIn = [...best.starters, best.sixth].filter(v => v && v.resting);
   if (restIn.length && S.restAverage)
     warnings.push(`${restIn.map(v => shortName(v.name)).join(", ")}: squadra a riposo, conta la media stagionale (regola ufficiale Dunkest, anche se infortunato). Se nella vostra lega non vale, disattivala in Regole.`);
+  // la formazione salvata deve avere 4 guardie, 4 ali e 2 centri tra i 10 schierati
+  if (state.lineup && state.lineup.starters.length) {
+    const L = state.lineup, ten = [...L.starters, L.sixth, ...L.bench].filter(Boolean);
+    const n = r => ten.filter(id => (by[id] || {}).role === r).length;
+    if (ten.length === 10 && (n("G") !== LINEUP_ROLES.G || n("A") !== LINEUP_ROLES.A || n("C") !== LINEUP_ROLES.C))
+      warnings.push(`La formazione salvata ha ${n("G")} guardie, ${n("A")} ali e ${n("C")} centri: su Dunkest i 10 schierati devono essere 4 guardie, 4 ali e 2 centri.`);
+  }
   if (anyPlayed) warnings.push("Giornata in corso: i vincoli Dunkest (chi ha già giocato non può entrare) sono applicati alla tua formazione attuale.");
   for (const w of warnings) h += `<div class="warn">${esc(w)}</div>`;
 
@@ -178,7 +189,8 @@ function viewForm() {
   const item = (v, extra = "") => `<div class="it" data-pid="${v.pid}">${avatar(v.pid, v.name, v.role)}
       <div class="grow"><div class="nm2">${esc(v.name)} ${injTag(v.player)}${v.resting ? '<span class="tag rest">riposo</span>' : ""}${v.played ? '<span class="tag done">giocato</span>' : ""}</div>
       <div class="small muted">${esc(v.team)} · ${esc(matchText(v))}${extra}</div></div><div class="val">${v.value}</div></div>`;
-  h += `<h2>Sesto uomo <small>${Math.round(S.sixthMult * 100)}%</small></h2><div class="card list">${best.sixth ? item(best.sixth) : "—"}</div>`;
+  h += `<div class="hint" style="margin-top:14px">Con il ${best.formation}, sesto uomo e panchina devono essere ${roleCount(reserveRoles(best.formation))}.</div>`;
+  h += `<h2 style="margin-top:12px">Sesto uomo <small>${Math.round(S.sixthMult * 100)}%</small></h2><div class="card list">${best.sixth ? item(best.sixth) : "—"}</div>`;
   h += `<h2>Panchina <small>${Math.round(S.benchMult * 100)}%</small></h2><div class="card list">${best.bench.map(v => item(v)).join("") || "—"}</div>`;
   h += `<h2>Tribuna <small>0%</small></h2><div class="card list">${best.tribune.map(v => item(v)).join("") || "—"}</div>`;
 
@@ -384,7 +396,7 @@ function viewSettings() {
     ${num("captainMult", "Moltiplicatore capitano", 0.1)}
     ${num("sixthMult", "6° uomo (1 = 100%)", 0.05)}
     ${num("benchMult", "Panchina (0.5 = 50%)", 0.05)}
-    ${num("benchSize", "Giocatori in panchina", 1)}
+    <div class="set"><div>Giocatori schierati<div class="small muted">5 titolari, 6° uomo e 4 in panchina: sempre 4 guardie, 4 ali e 2 centri</div></div><span>10</span></div>
     <div class="set"><div>Squadra a riposo: prende la sua media<div class="small muted">Regola ufficiale Dunkest</div></div>
       <input type="checkbox" data-chk="restAverage" ${S.restAverage ? "checked" : ""}></div></div>
     <h2>Moduli ammessi <small>guardie-ali-centri</small></h2><div class="card">${ALL.map(f =>

@@ -2,6 +2,14 @@
 // Nessuna dipendenza: usato dall'app e dai test (node).
 
 export const ROLE_LABEL = { G: "Guardia", A: "Ala", C: "Centro" };
+// I 10 giocatori schierati (5 titolari + 6° uomo + 4 in panchina) sono sempre 4 guardie, 4 ali e 2 centri.
+export const LINEUP_ROLES = { G: 4, A: 4, C: 2 };
+
+/** Ruoli che devono avere le riserve (6° uomo + panchina) con un certo modulo, es. "1-3-1" → {G:3, A:1, C:1}. */
+export function reserveRoles(formation, roles = LINEUP_ROLES) {
+  const [g, a, c] = formation.split("-").map(Number);
+  return { G: roles.G - g, A: roles.A - a, C: roles.C - c };
+}
 
 /**
  * Valore atteso di ogni giocatore della rosa nella giornata.
@@ -77,7 +85,7 @@ export function optimize(vals, settings, lineup = null) {
   const canCaptain = v => !v.resting && (!v.played || (lineup && lineup.captain === v.pid));
 
   const capX = settings.captainMult, sixX = settings.sixthMult, benX = settings.benchMult;
-  const nBench = settings.benchSize;
+  const roles = settings.lineupRoles || LINEUP_ROLES;
   const results = [];
 
   for (const f of settings.formations) {
@@ -89,19 +97,31 @@ export function optimize(vals, settings, lineup = null) {
     for (const G of cg) for (const A of ca) for (const C of cc) {
       const starters = [...G, ...A, ...C];
       const sIds = new Set(starters.map(v => v.pid));
-      let rest = vals.filter(v => !sIds.has(v.pid)).sort((x, y) => y.value - x.value);
-      // 6° uomo
-      let sixth = rest.find(mustSixth) || rest.find(canSixth) || null;
-      if (sixth) rest = rest.filter(v => v !== sixth);
-      // panchina: prima i titolari già scesi in campo che escono, poi i migliori
-      const forced = rest.filter(mustStartOrBench);
-      if (forced.length > nBench) continue;
-      const bench = [...forced];
-      for (const v of rest) {
-        if (bench.length >= nBench) break;
-        if (!bench.includes(v) && canBench(v)) bench.push(v);
+      const rest = vals.filter(v => !sIds.has(v.pid)).sort((x, y) => y.value - x.value);
+      // riserve (6° uomo + panchina): i 10 schierati hanno ruoli fissi (es. 4G-4A-2C),
+      // quindi il modulo decide quante guardie, ali e centri vanno tra le riserve.
+      const quota = { G: roles.G - g, A: roles.A - a, C: roles.C - c };
+      const reserves = [];
+      let ok = true;
+      for (const r of ["G", "A", "C"]) {
+        const ofRole = rest.filter(v => v.role === r);
+        // prima chi è obbligato a restare (6° uomo o titolare già sceso in campo), poi i migliori
+        const forced = ofRole.filter(v => mustSixth(v) || mustStartOrBench(v));
+        if (forced.length > quota[r]) { ok = false; break; }
+        const pick = [...forced];
+        for (const v of ofRole) {
+          if (pick.length >= quota[r]) break;
+          if (!pick.includes(v) && (canBench(v) || canSixth(v))) pick.push(v);
+        }
+        if (pick.length < quota[r]) { ok = false; break; } // mancano giocatori di quel ruolo
+        reserves.push(...pick);
       }
-      const tribune = rest.filter(v => !bench.includes(v));
+      if (!ok) continue;
+      reserves.sort((x, y) => y.value - x.value);
+      const sixth = reserves.find(mustSixth) || reserves.find(v => canSixth(v) && !mustStartOrBench(v)) || null;
+      const bench = reserves.filter(v => v !== sixth);
+      if (bench.some(v => !canBench(v))) continue;
+      const tribune = rest.filter(v => !reserves.includes(v));
       // capitano
       const capCands = starters.filter(canCaptain);
       const captain = capCands.length ? capCands.reduce((m, v) => (v.value > m.value ? v : m)) : null;
