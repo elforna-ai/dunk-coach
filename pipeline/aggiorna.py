@@ -6,8 +6,7 @@ calcola i punti Dunkest (FPT) di ogni partita e le proiezioni per le prossime
 partite, e scrive app/data.json che l'app legge.
 
 Uso:
-    python pipeline/aggiorna.py             # stagione in corso (incrementale)
-    python pipeline/aggiorna.py --storico   # scarica anche la stagione scorsa (per lo storico contro le squadre)
+    python pipeline/aggiorna.py    # scarica solo le partite nuove (la prima volta anche la stagione scorsa)
 
 Solo libreria standard di Python: nessuna installazione necessaria.
 """
@@ -27,6 +26,7 @@ CACHE = os.path.join(ROOT, "cache", "games")
 OUT = os.path.join(ROOT, "app", "data.json")
 
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
+CACHE_VERSION = 2  # 2: stoppate subite + quote di chiusura
 
 # Stagioni: (etichetta, inizio, fine) in date USA
 SEASONS = {
@@ -38,20 +38,7 @@ CURRENT = "2026-27"
 # Sigle ESPN -> sigle usate da Dunkest/NBA
 TEAM_FIX = {"NY": "NYK", "GS": "GSW", "SA": "SAS", "NO": "NOP", "UTAH": "UTA", "WSH": "WAS"}
 
-# ---------------------------------------------------------------- parametri del modello
-P = {
-    "rate_half_life": 10,     # partite: peso della forma recente sul rendimento al minuto
-    "min_half_life": 4,       # partite: peso della forma recente sui minuti
-    "dvp_shrink": 12,         # partite: quanto "fidarsi" del dato difesa-per-ruolo
-    "dvp_weight": 0.7,
-    "vegas_weight": 0.6,
-    "h2h_shrink": 6,          # partite: quanto "fidarsi" dello storico contro la squadra
-    "h2h_cap": 0.12,          # massimo +-12% dallo storico
-    "blowout_start": 9,       # punti di scarto atteso oltre cui i titolari giocano meno
-    "blowout_per_pt": 0.01,
-    "blowout_cap": 0.08,
-}
-AVAIL = {"Out": 0.0, "Suspension": 0.0, "Doubtful": 0.25, "Questionable": 0.5, "Day-To-Day": 0.75}
+from modello import AVAIL, DEFAULT, Model, OldSeason, prev_day  # noqa: E402
 
 
 # ---------------------------------------------------------------- utilità
@@ -85,42 +72,11 @@ def us_eastern_date(utc_iso):
     return (t - dt.timedelta(hours=4 if dst else 5)).date().isoformat()
 
 
-def pos_group(abbr):
-    a = (abbr or "").upper()
-    if a.startswith("C"):
-        return "C"
-    if "F" in a and "G" not in a:
-        return "F"
-    if a.startswith("F"):
-        return "F"
-    return "G" if "G" in a else "F"
-
-
 def to_int(x):
     try:
         return int(x)
     except (TypeError, ValueError):
         return 0
-
-
-# ---------------------------------------------------------------- punteggio Dunkest
-def fpt_raw(s):
-    """Punti Dunkest senza bonus quintetto e senza +5% vittoria."""
-    reb = s["oreb"] + s["dreb"]
-    v = (s["pts"] + s["dreb"] + 1.25 * s["oreb"] + 1.5 * s["ast"] + 1.5 * s["stl"]
-         - 1.5 * s["to"] + 1.5 * s["blk"]
-         - (s["fga"] - s["fgm"]) - (s["fta"] - s["ftm"]))
-    if s["tpm"] >= 5:
-        v += 5
-    elif s["tpm"] in (3, 4):
-        v += s["tpm"]
-    tens = sum(1 for x in (s["pts"], reb, s["ast"], s["stl"], s["blk"]) if x >= 10)
-    v += {2: 5, 3: 10}.get(tens, 50 if tens >= 4 else 0)
-    return v
-
-
-def fpt_full(s, won):
-    return round((fpt_raw(s) + (1 if s["starter"] else 0)) * (1.05 if won else 1.0), 2)
 
 
 # ---------------------------------------------------------------- download
@@ -234,8 +190,22 @@ def parse_box(summary, ev):
             if r["min"] == 0 and r["pts"] == 0 and r["fga"] == 0:
                 r["dnp"] = True
             rows.append(r)
+    # stoppate subite: nella cronaca "X blocks Y's shot" il primo partecipante è chi tira
+    blka = {}
+    for pl in summary.get("plays", []):
+        if " blocks " in (pl.get("text") or ""):
+            parts = pl.get("participants") or []
+            if parts:
+                sid = parts[0].get("athlete", {}).get("id")
+                if sid:
+                    blka[sid] = blka.get(sid, 0) + 1
+    for r in rows:
+        if not r.get("dnp"):
+            r["blka"] = blka.get(r["id"], 0)
     g = dict(ev)
     g["players"] = rows
+    g["odds"] = parse_odds(summary)  # quote di chiusura: servono per verificare il modello
+    g["v"] = CACHE_VERSION
     return g
 
 
@@ -248,8 +218,10 @@ def load_games(season, start, end, today):
         path = os.path.join(CACHE, f"{e['id']}.json")
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
-                games.append(json.load(f))
-            continue
+                g = json.load(f)
+            if g.get("v") == CACHE_VERSION:
+                games.append(g)
+                continue
         try:
             g = parse_box(get(f"{ESPN}/summary?event={e['id']}"), e)
         except Exception as ex:  # noqa: BLE001
@@ -289,143 +261,22 @@ def load_injuries():
     return out
 
 
-# ---------------------------------------------------------------- modello
-def wavg(values, weights):
-    sw = sum(weights)
-    return sum(v * w for v, w in zip(values, weights)) / sw if sw else 0.0
+# ---------------------------------------------------------------- proiezioni
+def load_params():
+    """Pesi tarati da verifica.py (se presenti) e l'esito della verifica."""
+    path = os.path.join(ROOT, "pipeline", "parametri.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+        return {**DEFAULT, **saved.get("params", {})}, saved.get("risultati", {}).get("tarato")
+    return dict(DEFAULT), None
 
 
-def build(cur_events, cur_games, old_games, injuries, today):
-    all_games = sorted(old_games + cur_games, key=lambda g: g["utc"])
-    cur_games = sorted(cur_games, key=lambda g: g["utc"])
-
-    # ---- log per giocatore (stagione in corso)
-    logs, team_games = {}, {}
-    for g in cur_games:
-        won = {g["home"]: g["homeScore"] > g["awayScore"], g["away"]: g["awayScore"] > g["homeScore"]}
-        for t in (g["home"], g["away"]):
-            team_games.setdefault(t, []).append(g["id"])
-        for r in g["players"]:
-            opp = g["away"] if r["team"] == g["home"] else g["home"]
-            e = {"gid": g["id"], "date": g["date"], "team": r["team"], "opp": opp,
-                 "home": r["team"] == g["home"], "pos": r["pos"], "dnp": bool(r.get("dnp"))}
-            if not e["dnp"]:
-                e.update({"min": r["min"], "starter": r["starter"], "raw": round(fpt_raw(r), 2),
-                          "fpt": fpt_full(r, won[r["team"]])})
-            p = logs.setdefault(r["id"], {"name": r["name"], "log": []})
-            p["name"] = r["name"]
-            p["log"].append(e)
-
-    # rendimento stagionale al minuto (serve per DvP e H2H)
-    def season_rate(entries):
-        pl = [e for e in entries if not e["dnp"] and e["min"] > 0]
-        m = sum(e["min"] for e in pl)
-        return sum(e["raw"] for e in pl) / m if m >= 30 else None
-
-    rate_season = {pid: season_rate(p["log"]) for pid, p in logs.items()}
-
-    # ---- difesa per ruolo (DvP), basata sui residui: quanto fanno i giocatori
-    #      contro questa squadra rispetto al loro rendimento normale
-    dvp_acc = {}
-    team_pts = {}
-    for g in cur_games:
-        team_pts.setdefault(g["home"], []).append(g["homeScore"])
-        team_pts.setdefault(g["away"], []).append(g["awayScore"])
-        for r in g["players"]:
-            if r.get("dnp") or r["min"] < 8:
-                continue
-            rs = rate_season.get(r["id"])
-            if not rs:
-                continue
-            opp = g["away"] if r["team"] == g["home"] else g["home"]
-            pg = pos_group(r["pos"])
-            a = dvp_acc.setdefault(opp, {}).setdefault(pg, [0.0, 0.0, set()])
-            a[0] += fpt_raw(r)
-            a[1] += rs * r["min"]
-            a[2].add(g["id"])
-    teams = {}
-    for t, by in dvp_acc.items():
-        dv = {}
-        for pg, (act, exp, gids) in by.items():
-            n = len(gids)
-            ratio = act / exp if exp else 1
-            w = n / (n + P["dvp_shrink"])
-            dv[pg] = {"ratio": round(ratio, 3), "factor": round(1 + (ratio - 1) * w, 3), "games": n}
-        pts = team_pts.get(t, [])
-        teams[t] = {"dvp": dv, "avgPts": round(sum(pts) / len(pts), 1) if pts else None, "games": len(pts)}
-    # classifica DvP (1 = concede di più)
-    for pg in ("G", "F", "C"):
-        ranked = sorted([t for t in teams if pg in teams[t]["dvp"]], key=lambda t: -teams[t]["dvp"][pg]["factor"])
-        for i, t in enumerate(ranked):
-            teams[t]["dvp"][pg]["rank"] = i + 1
-
-    # ---- storico contro ogni squadra (stagione scorsa + in corso)
-    h2h = {}
-    seas_rate_old = {}
-    old_logs = {}
-    for g in old_games:
-        for r in g["players"]:
-            if r.get("dnp") or r["min"] <= 0:
-                continue
-            old_logs.setdefault(r["id"], []).append((g, r))
-    for pid, rows in old_logs.items():
-        m = sum(r["min"] for _, r in rows)
-        seas_rate_old[pid] = sum(fpt_raw(r) for _, r in rows) / m if m >= 60 else None
-    for g in all_games:
-        for r in g["players"]:
-            if r.get("dnp") or r["min"] < 5:
-                continue
-            base = rate_season.get(r["id"]) if g.get("season", CURRENT) == CURRENT else seas_rate_old.get(r["id"])
-            if not base:
-                continue
-            opp = g["away"] if r["team"] == g["home"] else g["home"]
-            won = (g["homeScore"] > g["awayScore"]) == (r["team"] == g["home"])
-            a = h2h.setdefault(r["id"], {}).setdefault(opp, {"act": 0.0, "exp": 0.0, "games": []})
-            a["act"] += fpt_raw(r)
-            a["exp"] += base * r["min"]
-            a["games"].append({"date": g["date"], "fpt": fpt_full(r, won), "min": r["min"]})
-
-    # ---- profilo giocatori
-    players = {}
-    for pid, p in logs.items():
-        log = sorted(p["log"], key=lambda e: e["date"])
-        played = [e for e in log if not e["dnp"] and e["min"] > 0]
-        if not played:
-            continue
-        cur_team = log[-1]["team"]
-        rec = list(reversed(played))
-        wr = [0.5 ** (k / P["rate_half_life"]) for k in range(len(rec))]
-        mins = sum(e["min"] * w for e, w in zip(rec, wr))
-        rate = sum(e["raw"] * w for e, w in zip(rec, wr)) / mins if mins else 0
-        last10 = rec[:10]
-        wm = [0.5 ** (k / P["min_half_life"]) for k in range(len(last10))]
-        min_proj = wavg([e["min"] for e in last10], wm)
-        start_p = wavg([1.0 if e["starter"] else 0.0 for e in last10], wm)
-        # partite di squadra consecutive saltate (più recenti)
-        tg = team_games.get(cur_team, [])
-        my = {e["gid"]: e for e in log}
-        missed = 0
-        for gid in reversed(tg):
-            e = my.get(gid)
-            if e and not e["dnp"] and e.get("min", 0) > 0:
-                break
-            missed += 1
-        fpts = [e["fpt"] for e in played]
-        recent = [e["raw"] for e in rec[:15]]
-        mean = sum(recent) / len(recent)
-        sd = math.sqrt(sum((x - mean) ** 2 for x in recent) / len(recent)) if len(recent) > 1 else 0
-        poss = [pos_group(e["pos"]) for e in log if e["pos"]]
-        players[pid] = {
-            "name": p["name"], "team": cur_team,
-            "pos": max(set(poss), key=poss.count) if poss else "F",
-            "gp": len(played), "avg": round(sum(fpts) / len(fpts), 1),
-            "min": round(sum(e["min"] for e in played) / len(played), 1),
-            "rate": round(rate, 3), "minProj": round(min_proj, 1), "startP": round(start_p, 2),
-            "sd": round(sd, 1), "missed": missed,
-            "log": [{"gid": e["gid"], "date": e["date"], "opp": e["opp"], "home": e["home"],
-                     "fpt": e.get("fpt"), "min": e.get("min", 0), "dnp": e["dnp"]} for e in log[-12:]],
-            "injury": injuries.get(pid),
-        }
+def build(cur_events, cur_games, old_games, injuries, today, params, check=None):
+    old = OldSeason(old_games) if old_games else None
+    m = Model(cur_games, old, params)
+    for pid, p in m.players.items():
+        p["injury"] = injuries.get(pid)
 
     # ---- partite (finestra -21 / +21 giorni) e quote
     lo = (today - dt.timedelta(days=21)).isoformat()
@@ -443,7 +294,18 @@ def build(cur_events, cur_games, old_games, injuries, today):
                 g["odds"] = None
         games_out.append(g)
 
-    # ---- proiezioni per le partite future
+    team_dates = {}
+    for e in cur_events:
+        for t in (e["home"], e["away"]):
+            team_dates.setdefault(t, set()).add(e["date"])
+
+    # ---- compagni assenti per infortunio, per squadra
+    absences = {}
+    for t in {p["team"] for p in m.players.values()}:
+        absent = {pid: 1 - AVAIL.get(p["injury"]["status"], 0.75)
+                  for pid, p in m.players.items() if p["team"] == t and p.get("injury")}
+        absences[t] = m.team_absence(t, absent)
+
     by_team = {}
     for g in games_out:
         if g["status"] == "STATUS_FINAL":
@@ -452,110 +314,48 @@ def build(cur_events, cur_games, old_games, injuries, today):
         by_team.setdefault(g["away"], []).append((g, False))
 
     projections = {}
-    for pid, pl in players.items():
+    for pid, pl in m.players.items():
         out = []
         for g, home in by_team.get(pl["team"], []):
             opp = g["away"] if home else g["home"]
-            parts = {}
-            # 1) base
-            base = pl["rate"] * pl["minProj"]
-            parts["base"] = round(base, 1)
-            # 2) difesa avversaria sul ruolo
-            dv = teams.get(opp, {}).get("dvp", {}).get(pl["pos"], {})
-            f_dvp = dv.get("factor", 1.0)
-            parts["dvp"] = round(f_dvp, 3)
-            parts["dvpRank"] = dv.get("rank")
-            # 3) quote: punti previsti per la squadra rispetto alla sua media
-            f_vegas, margin, p_win = 1.0, 0.0, 0.5
-            o = g.get("odds")
-            if o:
-                if "ou" in o:  # quote dei bookmaker: punti previsti per la squadra
-                    my_total = o["homeTotal"] if home else o["awayTotal"]
-                    avg_pts = teams.get(pl["team"], {}).get("avgPts")
-                    if avg_pts:
-                        f_vegas = max(0.85, min(1.15, my_total / avg_pts))
-                    parts["teamTotal"] = my_total
-                margin = o["homeMargin"] if home else -o["homeMargin"]
-                p_win = o["pHome"] if home else 1 - o["pHome"]
-                parts["winSource"] = o["source"]
-            parts["vegas"] = round(f_vegas, 3)
-            # 4) storico contro questa squadra
-            hh = h2h.get(pid, {}).get(opp)
-            f_h2h = 1.0
-            if hh and hh["exp"] > 0:
-                n = len(hh["games"])
-                ratio = hh["act"] / hh["exp"]
-                f_h2h = 1 + max(-P["h2h_cap"], min(P["h2h_cap"], (ratio - 1) * n / (n + P["h2h_shrink"])))
-                parts["h2hGames"] = hh["games"][-6:]
-            parts["h2h"] = round(f_h2h, 3)
-            # 5) scarto atteso (partita a senso unico = meno minuti ai titolari)
-            blow = 1.0
-            if pl["minProj"] >= 24:
-                blow = 1 - min(P["blowout_cap"], max(0.0, abs(margin) - P["blowout_start"]) * P["blowout_per_pt"])
-            parts["blowout"] = round(blow, 3)
-            # 6) disponibilità
-            inj = pl.get("injury")
-            if inj:
-                avail = AVAIL.get(inj["status"], 0.75)
-            elif pl["missed"] >= 3:
-                avail = 0.3
-            elif pl["missed"] >= 1:
-                avail = 0.85
-            else:
-                avail = 1.0
+            b2b = prev_day(g["date"]) in team_dates.get(pl["team"], set())
+            if_plays, parts = m.project(pid, opp, home, g.get("odds"), absences.get(pl["team"]), b2b)
+            avail = Model.availability(pl, pl.get("injury"))
             parts["avail"] = avail
-            parts["startP"] = pl["startP"]
-            parts["pWin"] = round(p_win, 3)
-
-            f = 1 + P["dvp_weight"] * (f_dvp - 1) + P["vegas_weight"] * (f_vegas - 1) + (f_h2h - 1)
-            exp_played = (base * f * blow + pl["startP"]) * (1 + 0.05 * p_win)
             out.append({"gid": g["id"], "date": g["date"], "opp": opp, "home": home,
-                        "exp": round(avail * exp_played, 1), "ifPlays": round(exp_played, 1),
-                        "parts": parts})
+                        "exp": round(avail * if_plays, 1), "ifPlays": round(if_plays, 1), "parts": parts})
         if out:
             projections[pid] = out
 
     return {
         "generatedAt": dt.datetime.now().isoformat(timespec="minutes"),
         "season": CURRENT,
-        "params": P,
-        "teams": teams,
+        "params": m.P,
+        "modelCheck": check,
+        "teams": m.teams,
         "games": games_out,
-        "players": players,
+        "players": m.players,
         "projections": projections,
     }
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--storico", action="store_true", help="scarica anche la stagione scorsa")
     ap.add_argument("--oggi", help="data di riferimento YYYY-MM-DD (per test)")
     a = ap.parse_args()
     today = dt.date.fromisoformat(a.oggi) if a.oggi else dt.date.today()
 
     s, e = SEASONS[CURRENT]
     cur_events, cur_games = load_games(CURRENT, s, e, today)
-    old_games = []
-    old_season = "2025-26"
-    has_old = any(f.endswith(".json") for f in os.listdir(CACHE)) if os.path.isdir(CACHE) else False
-    if a.storico:
-        s2, e2 = SEASONS[old_season]
-        _, old_games = load_games(old_season, s2, e2, e2)
-    elif has_old:
-        cur_ids = {g["id"] for g in cur_games}
-        for fn in os.listdir(CACHE):
-            if fn[:-5] in cur_ids:
-                continue
-            with open(os.path.join(CACHE, fn), encoding="utf-8") as f:
-                g = json.load(f)
-            if g.get("season") == old_season:
-                old_games.append(g)
-        if old_games:
-            print(f"{old_season}: {len(old_games)} partite dallo storico in cache")
+    # stagione scorsa: serve per il rendimento di partenza e i profili.
+    # La prima volta si scarica (~10 minuti), poi si legge dalla cache.
+    s2, e2 = SEASONS["2025-26"]
+    _, old_games = load_games("2025-26", s2, e2, e2)
 
     injuries = load_injuries()
     print(f"Infortuni: {len(injuries)} giocatori in lista")
-    data = build(cur_events, cur_games, old_games, injuries, today)
+    params, check = load_params()
+    data = build(cur_events, cur_games, old_games, injuries, today, params, check)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))

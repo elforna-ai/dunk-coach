@@ -6,11 +6,6 @@ on:
     - cron: "0 16 * * *"   # 17:00 in Italia: quote e infortuni del giorno
     - cron: "0 22 * * *"   # 23:00 in Italia: ultimi aggiornamenti infortuni prima delle partite
   workflow_dispatch:
-    inputs:
-      storico:
-        description: "Scarica anche la stagione scorsa (solo la prima volta, ~10 minuti)"
-        type: boolean
-        default: false
   push:
     branches: [main]
 
@@ -41,7 +36,7 @@ jobs:
           restore-keys: espn-cache-
 
       - name: Scarica i dati e calcola le proiezioni
-        run: python pipeline/aggiorna.py ${{ inputs.storico && '--storico' || '' }}
+        run: python pipeline/aggiorna.py
 
       - name: Salva le partite scaricate
         if: always()

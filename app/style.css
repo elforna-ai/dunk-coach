@@ -76,3 +76,27 @@ select.mini { width: auto; padding: 5px 6px; font-size: 13px; }
 table.games { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.games td { padding: 5px 2px; border-bottom: 1px solid var(--line); }
 table.games td:last-child { text-align: right; font-weight: 700; }
+
+/* profilo giocatore */
+.prof-head { display: flex; align-items: center; gap: 12px; }
+.prof-photo { position: relative; width: 84px; height: 84px; flex: none; border-radius: 50%; overflow: hidden;
+  background: var(--grad); display: grid; place-items: center; }
+.prof-photo span { font-weight: 800; font-size: 26px; }
+.prof-photo img { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); height: 100%; }
+.prof-name { font-size: 22px; font-weight: 800; line-height: 1.1; }
+.logo { width: 20px; height: 20px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+.tiles.hero { grid-template-columns: repeat(3, 1fr); margin-top: 14px; }
+.tile { background: var(--card); border-radius: 12px; padding: 9px 4px; text-align: center; }
+.tile b { display: block; font-size: 18px; }
+.tiles.hero .tile b { font-size: 22px; color: var(--accent); }
+.tile span { font-size: 11px; color: var(--muted); }
+.spark { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 90px; }
+.spark .bar { flex: 1; border-radius: 3px 3px 0 0; }
+.spark .bar.up { background: var(--accent); }
+.spark .bar.down { background: #6b6b6b; }
+.spark .bar.dnp { height: 3px; background: var(--bad); opacity: .6; }
+.spark .avgline { position: absolute; left: 0; right: 0; border-top: 1px dashed #fff; opacity: .5; }
+table.box { font-size: 12px; }
+table.box td { white-space: nowrap; padding: 5px 3px; text-align: center; }
+table.box td:first-child, table.box td:nth-child(2) { text-align: left; }

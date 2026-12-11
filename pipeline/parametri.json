@@ -1,0 +1,63 @@
+{
+ "params": {
+  "rate_half_life": 20,
+  "min_half_life": 4,
+  "prior_minutes": 150,
+  "dvp_shrink": 12,
+  "dvp_weight": 0.7,
+  "vegas_weight": 0.6,
+  "h2h_shrink": 6,
+  "h2h_cap": 0.0,
+  "blowout_start": 9,
+  "blowout_per_pt": 0.0,
+  "blowout_cap": 0.08,
+  "abs_min_k": 0.0,
+  "abs_rate_k": 0.15,
+  "b2b": 0.0,
+  "home": 0.0,
+  "scale": 1.0
+ },
+ "risultati": {
+  "default": {
+   "taratura": {
+    "n": 5670,
+    "mae": 7.923,
+    "rmse": 10.074,
+    "bias": -0.131,
+    "corr": 0.5917,
+    "maeMediaStagionale": 8.095,
+    "rmseMediaStagionale": 10.296
+   },
+   "controllo": {
+    "n": 3261,
+    "mae": 7.975,
+    "rmse": 10.323,
+    "bias": 0.146,
+    "corr": 0.5857,
+    "maeMediaStagionale": 7.922,
+    "rmseMediaStagionale": 10.346
+   }
+  },
+  "tarato": {
+   "taratura": {
+    "n": 5670,
+    "mae": 7.886,
+    "rmse": 9.991,
+    "bias": 0.253,
+    "corr": 0.6006,
+    "maeMediaStagionale": 8.095,
+    "rmseMediaStagionale": 10.296
+   },
+   "controllo": {
+    "n": 3261,
+    "mae": 7.93,
+    "rmse": 10.235,
+    "bias": 0.439,
+    "corr": 0.5951,
+    "maeMediaStagionale": 7.922,
+    "rmseMediaStagionale": 10.346
+   }
+  }
+ },
+ "data": "2026-12-11"
+}

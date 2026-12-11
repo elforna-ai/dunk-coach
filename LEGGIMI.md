@@ -18,8 +18,30 @@ in base alle proiezioni dei punti Dunkest (FPT) per ogni partita.
 python pipeline/aggiorna.py
 ```
 
-La prima volta scarica tutte le partite della stagione (qualche minuto), poi solo le nuove.
-Con `--storico` scarica anche la stagione 2025-26, per avere più partite nello storico contro le singole squadre.
+La prima volta scarica tutte le partite della stagione in corso e della 2025-26 (circa 15 minuti), poi solo le nuove.
+Su GitHub lo fa da solo tre volte al giorno (`.github/workflows/aggiorna.yml`).
+
+## Verificare e tarare il modello
+
+```
+python pipeline/verifica.py          # misura l'errore dei pesi attuali
+python pipeline/verifica.py --tara   # cerca i pesi migliori e li salva in pipeline/parametri.json
+```
+
+Ricostruisce il modello com'era ogni giorno passato, proietta chi è sceso in campo e confronta con i punti veri.
+I pesi si scelgono sulla stagione 2025-26 e si controllano sulla 2026-27, che non viene usata per sceglierli.
+
+Risultato attuale (2026-27, giocatori con almeno 15' previsti):
+
+| | Errore tipico (RMSE) | Correlazione |
+|---|---|---|
+| Modello | ±10,2 FPT | 0,60 |
+| Media stagionale | ±10,3 FPT | – |
+| Modello conoscendo i minuti veri | ±8,9 FPT | – |
+
+Cosa è risultato utile: forma recente (~20 partite), difesa avversaria sul ruolo, quote, compagni assenti.
+Cosa non ha migliorato le stime ed è stato azzerato: storico contro la singola squadra, partite a senso unico,
+back-to-back, fattore casa.
 
 ## Provare l'app sul PC
 
@@ -33,18 +55,17 @@ poi apri http://localhost:8765
 
 Per ogni giocatore e partita:
 
-1. **Base** = FPT al minuto (pesando di più le ultime ~10 partite) × minuti previsti (ultime partite).
-2. **Difesa avversaria sul ruolo**: quanto i giocatori dello stesso ruolo fanno contro quella squadra
+1. **Base** = FPT al minuto (forma recente, mescolata con la stagione scorsa) × minuti previsti.
+2. **Compagni assenti**: se mancano giocatori che stavano giocando, chi resta rende un po' di più.
+3. **Difesa avversaria sul ruolo**: quanto i giocatori dello stesso ruolo fanno contro quella squadra
    rispetto alla loro media (corretto per il numero di partite).
-3. **Quote**: punti previsti per la squadra dai bookmaker rispetto alla sua media.
-4. **Storico contro quella squadra**: peso basso, massimo ±12%.
-5. **Partita a senso unico**: se lo scarto atteso è alto, i titolari giocano meno.
-6. **Disponibilità**: infortuni (Out 0%, Doubtful 25%, Questionable 50%, Day-To-Day 75%) e assenze recenti.
-7. **Bonus**: +1 se parte in quintetto (probabilità), +5% × probabilità di vittoria.
+4. **Quote**: punti previsti per la squadra dai bookmaker rispetto alla sua media.
+5. **Disponibilità**: infortuni (Out 0%, Doubtful 25%, Questionable 50%, Day-To-Day 75%) e assenze recenti.
+6. **Bonus**: +1 se parte in quintetto (probabilità), +5% × probabilità di vittoria.
 
-Tutti i pesi sono in `P` all'inizio di `pipeline/aggiorna.py`.
+I pesi sono in `pipeline/parametri.json` (tarati) e `DEFAULT` in `pipeline/modello.py`.
 
-## Limiti attuali
+## Limiti
 
-- Le stoppate subite (−0,5) non sono nei box score ESPN: sono ignorate (incidono pochissimo).
-- I duelli diretti giocatore-contro-difensore non ci sono ancora: è il prossimo passo.
+- I duelli diretti giocatore-contro-difensore non ci sono: l'unica fonte (NBA.com) blocca i download automatici.
+- Le formazioni titolari ufficiali escono 30 minuti prima della palla a due: controllale prima di confermare.

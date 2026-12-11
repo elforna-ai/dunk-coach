@@ -272,6 +272,18 @@ function viewRoster() {
   a.oninput = () => { state.addQ = a.value; clearTimeout(a._t); a._t = setTimeout(() => { render(); const n = $("#add"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
 }
 
+function modelCheck() {
+  const c = data.modelCheck;
+  if (!c || !c.controllo) return "";
+  const v = c.controllo;
+  return `<h2 style="margin-left:0">Affidabilità del modello</h2>
+    <div class="kv"><span>Verificato su</span><span>${v.n} prestazioni 2026-27</span></div>
+    <div class="kv"><span>Errore tipico per giocatore</span><span>±${r1(v.rmse)} FPT</span></div>
+    <div class="kv"><span>Con la sola media stagionale</span><span>±${r1(v.rmseMediaStagionale)} FPT</span></div>
+    <div class="kv"><span>Correlazione con i punti veri</span><span>${Number(v.corr).toFixed(2)}</span></div>
+    <p class="muted">Una singola partita resta molto imprevedibile: il modello serve a scegliere meglio in media, non a indovinare ogni serata.</p>`;
+}
+
 function viewSettings() {
   const S = state.settings;
   const num = (k, label, step) => `<div class="set"><div>${label}</div><input type="number" step="${step}" data-set="${k}" value="${S[k]}"></div>`;
@@ -290,6 +302,7 @@ function viewSettings() {
       <div class="kv"><span>Giocatori</span><span>${Object.keys(data.players).length}</span></div>
       <div class="kv"><span>Fonte</span><span>ESPN (box score, quote, infortuni)</span></div>
       <p class="muted">Punteggio: punti +1, rimb. dif. +1, rimb. off. +1,25, assist +1,5, recuperi +1,5, perse −1,5, stoppate +1,5, tiri e liberi sbagliati −1, bonus triple 3/4/5+, doppie/triple doppie +5/+10, quintetto +1, vittoria +5%.</p>
+      ${modelCheck()}
       <button class="btn sec" id="reseed">Ripristina rosa e formazione iniziali</button></div>`;
   $("#view").innerHTML = h;
   document.querySelectorAll("[data-set]").forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S[i.dataset.set] = v; save(); } });
@@ -301,36 +314,94 @@ function viewSettings() {
 }
 
 // ------------------------------------------------------------------ scheda giocatore
+const ESPN_TEAM = { NYK: "ny", GSW: "gs", SAS: "sa", NOP: "no", UTA: "utah", WAS: "wsh" };
+const headshot = pid => `https://a.espncdn.com/i/headshots/nba/players/full/${pid}.png`;
+const teamLogo = t => `https://a.espncdn.com/i/teamlogos/nba/500/${ESPN_TEAM[t] || String(t).toLowerCase()}.png`;
+const r1 = x => (x == null ? "–" : Math.round(x * 10) / 10);
+const initials = n => String(n).split(" ").map(w => w[0]).slice(0, 2).join("");
+
+function factorRow(label, detail, f) {
+  return `<div class="kv"><span>${label}${detail ? `<div class="small muted">${detail}</div>` : ""}</span><span class="${cls(f)}">${pct(f)}</span></div>`;
+}
+
 function openPlayer(pid) {
   const p = data.players[pid];
   if (!p) return;
   const role = (state.roster.find(r => r.pid === pid) || {}).role || (p.pos === "F" ? "A" : p.pos);
-  const prs = (data.projections[pid] || []).slice(0, 4);
-  let h = `<div class="row"><div class="grow"><div class="big" style="font-size:22px">${esc(p.name)}</div>
-      <div class="muted">${esc(p.team)} · ${ROLE_LABEL[role]} ${injTag(p)}</div></div><button class="ghost" id="close">✕</button></div>`;
-  if (p.injury) h += `<div class="warn" style="margin-top:10px">${esc(p.injury.status)}: ${esc(p.injury.comment)}</div>`;
-  h += `<div class="card" style="margin-top:10px">
-      <div class="kv"><span>Media FPT stagione</span><span>${p.avg} (${p.gp} partite)</span></div>
-      <div class="kv"><span>Rendimento recente</span><span>${p.rate} FPT/min</span></div>
-      <div class="kv"><span>Minuti previsti</span><span>${p.minProj}' (media ${p.min}')</span></div>
-      <div class="kv"><span>Parte titolare</span><span>${Math.round(p.startP * 100)}%</span></div>
-      <div class="kv"><span>Variabilità (dev. std.)</span><span>±${p.sd}</span></div></div>`;
-  for (const pr of prs) {
+  const s = p.stats || {};
+  const mine = state.roster.some(r => r.pid === pid);
+
+  let h = `<div class="prof-head">
+      <div class="prof-photo"><span>${esc(initials(p.name))}</span>
+        <img src="${headshot(pid)}" alt="" onerror="this.remove()"></div>
+      <div class="grow">
+        <div class="prof-name">${esc(p.name)}</div>
+        <div class="row small" style="gap:6px;margin-top:4px">
+          <img class="logo" src="${teamLogo(p.team)}" alt="" onerror="this.remove()">
+          <span>${esc(p.team)} · ${ROLE_LABEL[role]}</span>${mine ? '<span class="tag mine">MIO</span>' : ""}${injTag(p)}</div>
+      </div><button class="ghost" id="close" aria-label="Chiudi">✕</button></div>`;
+  if (p.injury) h += `<div class="warn" style="margin-top:12px">${esc(p.injury.status)}: ${esc(p.injury.comment)}</div>`;
+
+  // numeri principali
+  const tile = (v, l) => `<div class="tile"><b>${v ?? "–"}</b><span>${l}</span></div>`;
+  h += `<div class="tiles hero">${tile(p.avg, "FPT media")}${tile(p.minProj + "'", "minuti previsti")}${tile(Math.round(p.startP * 100) + "%", "da titolare")}</div>`;
+
+  // andamento ultime partite
+  const played = p.log.filter(l => !l.dnp);
+  if (played.length) {
+    const max = Math.max(...played.map(l => l.fpt), p.avg, 1);
+    h += `<h2>Andamento FPT · ultime ${p.log.length} partite</h2><div class="card"><div class="spark">${p.log.map(l =>
+      l.dnp ? `<div class="bar dnp" title="non ha giocato"></div>`
+            : `<div class="bar ${l.fpt >= p.avg ? "up" : "down"}" style="height:${Math.max(4, (100 * l.fpt) / max)}%" title="${esc(l.opp)} ${l.fpt}"></div>`).join("")}
+      <div class="avgline" style="bottom:${(100 * p.avg) / max}%"></div></div>
+      <div class="small muted row" style="justify-content:space-between;margin-top:6px"><span>meno recente</span><span>— media ${p.avg}</span><span>ultima</span></div></div>`;
+  }
+
+  // medie stagionali
+  h += `<h2>Medie stagione · ${p.gp} partite (${s.gs ?? 0} da titolare)</h2><div class="tiles">
+      ${tile(s.pts, "punti")}${tile(s.reb, "rimbalzi")}${tile(s.ast, "assist")}${tile(s.stl, "recuperi")}
+      ${tile(s.blk, "stoppate")}${tile(s.to, "perse")}${tile(p.min + "'", "minuti")}${tile(s.tpm, "triple")}
+      ${tile(s.fgPct != null ? s.fgPct + "%" : null, "tiro dal campo")}${tile(s.tpPct != null ? s.tpPct + "%" : null, "da tre")}
+      ${tile(s.ftPct != null ? s.ftPct + "%" : null, "tiri liberi")}${tile(s.oreb, "rimb. offensivi")}</div>
+    <div class="card">
+      <div class="kv"><span>Miglior / peggior partita</span><span>${r1(s.best)} / ${r1(s.worst)} FPT</span></div>
+      <div class="kv"><span>Rendimento recente</span><span>${Number(p.rate).toFixed(2)} FPT al minuto</span></div>
+      <div class="kv"><span>Variabilità</span><span>±${p.sd} FPT</span></div>
+      <div class="kv"><span>Vittorie della squadra quando gioca</span><span>${s.wins ?? 0} su ${p.gp}</span></div>
+      ${p.prev ? `<div class="kv"><span>Stagione scorsa${p.prev.team !== p.team ? ` (${esc(p.prev.team)})` : ""}</span><span>${p.prev.avg} FPT · ${p.prev.pts} pt ${p.prev.reb} rb ${p.prev.ast} as · ${p.prev.gp} partite</span></div>` : ""}
+    </div>`;
+
+  // proiezioni
+  for (const pr of (data.projections[pid] || []).slice(0, 4)) {
     const x = pr.parts;
     h += `<h2>${fmtDate(pr.date)} · ${pr.home ? "vs" : "@"} ${esc(pr.opp)} → ${pr.exp} FPT</h2><div class="card">
-      <div class="kv"><span>Base (rendimento × minuti)</span><span>${x.base}</span></div>
-      <div class="kv"><span>Difesa ${esc(pr.opp)} contro il ruolo ${x.dvpRank ? `(${x.dvpRank}ª su 30 per FPT concessi)` : ""}</span><span class="${cls(x.dvp)}">${pct(x.dvp)}</span></div>
-      <div class="kv"><span>Quote: punti previsti squadra ${x.teamTotal ? `(${x.teamTotal})` : "(non ancora disponibili)"}</span><span class="${cls(x.vegas)}">${pct(x.vegas)}</span></div>
-      <div class="kv"><span>Storico contro ${esc(pr.opp)} ${x.h2hGames ? `(${x.h2hGames.length} partite: ${x.h2hGames.map(g => g.fpt).join(", ")})` : "(nessuna partita)"}</span><span class="${cls(x.h2h)}">${pct(x.h2h)}</span></div>
-      <div class="kv"><span>Rischio partita a senso unico</span><span class="${cls(x.blowout)}">${pct(x.blowout)}</span></div>
-      <div class="kv"><span>Probabilità vittoria (+5%)</span><span>${Math.round(x.pWin * 100)}%</span></div>
+      <div class="kv"><span>Base<div class="small muted">rendimento × minuti previsti</div></span><span>${x.base}</span></div>
+      ${x.absMin ? `<div class="kv"><span>Compagni assenti<div class="small muted">minuti in più previsti</div></span><span class="pos">+${x.absMin}'</span></div>` : ""}
+      ${factorRow(`Difesa ${esc(pr.opp)} sul ruolo`, x.dvpRank ? `${x.dvpRank}ª su 30 per punti concessi` : "", x.dvp)}
+      ${factorRow("Quote", x.teamTotal ? `punti previsti squadra: ${x.teamTotal}` : "non ancora disponibili", x.vegas)}
+      ${data.params && data.params.h2h_cap === 0
+        ? `<div class="kv"><span>Storico contro ${esc(pr.opp)}<div class="small muted">${x.h2hGames ? x.h2hGames.map(g => g.fpt).join(" · ") : "nessuna partita"}</div></span><span class="muted small">solo informativo</span></div>`
+        : factorRow(`Storico contro ${esc(pr.opp)}`, x.h2hGames ? x.h2hGames.map(g => g.fpt).join(" · ") : "nessuna partita", x.h2h)}
+      ${factorRow("Partita a senso unico", "", x.blowout)}
+      ${x.b2b ? `<div class="kv"><span>Seconda partita in due giorni</span><span>sì</span></div>` : ""}
+      <div class="kv"><span>Probabilità vittoria<div class="small muted">bonus +5% se vince</div></span><span>${Math.round(x.pWin * 100)}%</span></div>
       <div class="kv"><span>Disponibilità</span><span class="${x.avail < 1 ? "neg" : ""}">${Math.round(x.avail * 100)}%</span></div>
       <div class="kv"><span>Se gioca</span><span>${pr.ifPlays} FPT</span></div></div>`;
   }
-  h += `<h2>Ultime partite</h2><div class="card"><table class="games">${[...p.log].reverse().map(l =>
-      `<tr><td>${fmtDate(l.date)}</td><td>${l.home ? "vs" : "@"} ${esc(l.opp)}</td><td class="muted">${l.dnp ? "non ha giocato" : l.min + "'"}</td><td>${l.dnp ? "–" : l.fpt}</td></tr>`).join("")}</table></div>`;
+
+  // tabellini
+  h += `<h2>Ultime partite</h2><div class="card" style="overflow-x:auto"><table class="games box">
+    <tr class="muted"><td>Data</td><td></td><td>Min</td><td>Pt</td><td>Rb</td><td>As</td><td>Rec</td><td>St</td><td>Pe</td><td>Tiri</td><td>FPT</td></tr>
+    ${[...p.log].reverse().map(l => {
+      if (l.dnp) return `<tr><td>${fmtDate(l.date)}</td><td>${l.home ? "vs" : "@"} ${esc(l.opp)}</td><td colspan="9" class="muted">non ha giocato</td></tr>`;
+      const [pts, or, dr, ast, stl, blk, to, fgm, fga] = l.b || [];
+      return `<tr><td>${fmtDate(l.date)}</td><td>${l.home ? "vs" : "@"} ${esc(l.opp)} <span class="${l.won ? "pos" : "neg"}">${l.won ? "V" : "S"}</span></td>
+        <td>${l.min}</td><td>${pts}</td><td>${or + dr}</td><td>${ast}</td><td>${stl}</td><td>${blk}</td><td>${to}</td><td>${fgm}/${fga}</td><td>${l.fpt}</td></tr>`;
+    }).join("")}</table></div>`;
+
   $("#sheet .sheet-body").innerHTML = h;
   $("#sheet").classList.remove("hidden");
+  $("#sheet .sheet-body").scrollTop = 0;
   $("#close").onclick = closeSheet;
 }
 const closeSheet = () => $("#sheet").classList.add("hidden");
