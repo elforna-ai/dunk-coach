@@ -217,7 +217,12 @@ function viewForm() {
       <div class="mag"><span>${esc(initials(v.name))}</span><img src="${headshot(v.pid)}" alt="" onerror="this.remove()"></div>
       <div class="nm">${esc(label(v.name))}</div><div class="vl">${v.value}</div><div class="mt">${v.role} · ${esc(matchText(v))}</div></div>`; };
   const line = r => best.starters.filter(v => v.role === r).map(card).join("");
-  h += `<div class="court" role="group" aria-label="Quintetto titolare">${COURT_SVG}<div class="line">${line("C")}</div><div class="line">${line("A")}</div><div class="line">${line("G")}</div></div>`;
+  const sub = (v, tag) => `<div class="pc sub" data-pid="${v.pid}">${tag ? `<div class="sixtag">${tag}</div>` : ""}
+      <div class="mag"><span>${esc(initials(v.name))}</span><img src="${headshot(v.pid)}" alt="" onerror="this.remove()"></div>
+      <div class="nm">${esc(label(v.name))}</div><div class="vl">${v.value}</div><div class="mt">${v.role}</div></div>`;
+  const benchRow = [best.sixth && sub(best.sixth, "6°"), ...best.bench.map(v => sub(v))].filter(Boolean).join("");
+  h += `<div class="court" role="group" aria-label="Formazione">${COURT_SVG}<div class="line">${line("C")}</div><div class="line">${line("A")}</div><div class="line">${line("G")}</div>
+      <div class="bench" role="group" aria-label="Sesto uomo e panchina"><div class="blbl">Sesto uomo e panchina</div><div class="line">${benchRow}</div></div></div>`;
 
   const cap = best.captain;
   if (cap) {
@@ -230,9 +235,7 @@ function viewForm() {
   const L0 = state.lineup;
   const isSaved = L0 && same(L0.starters, best.starters.map(v => v.pid)) && L0.sixth === (best.sixth && best.sixth.pid)
     && same(L0.bench, best.bench.map(v => v.pid)) && L0.captain === (cap && cap.pid);
-  h += `<div class="card pad todo">
-      <div class="kv"><span>6° uomo</span><span>${best.sixth ? esc(best.sixth.name) : "—"}</span></div>
-      <div class="kv"><span>Panchina</span><span>${best.bench.map(v => esc(label(v.name))).join(", ") || "—"}</span></div>
+  h += `<div class="todo">
       ${isSaved ? `<div class="saved">È la formazione che hai segnato come schierata${state.lineupSavedAt ? ` (${esc(fmtTime(new Date(state.lineupSavedAt)))})` : ""}.</div>`
         : `<button class="btn" id="copyBest">Ho schierato questa formazione</button>
            <div class="hint" style="text-align:center;margin-top:8px">Serve a giornata in corso: chi ha già giocato resta al suo posto.</div>`}

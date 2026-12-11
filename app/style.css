@@ -91,6 +91,20 @@ h2 small { font: 500 14px var(--body); color: var(--dim); }
 .pc.cap .vl { color: var(--ball); }
 .pc .mt { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* panchina: la fila di magneti più piccoli sotto la linea di fondo */
+.bench { position: relative; margin: 6px -6px -18px; padding: 10px 6px 14px; background: #19251f;
+  border-top: 1.6px dashed rgba(236, 233, 223, .2); }
+.blbl { margin: 0 0 8px; text-align: center; font: 600 13px var(--cond); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.bench .line { gap: 2px; }
+.pc.sub { width: 20%; }
+.pc.sub .mag { width: 42px; height: 42px; margin-bottom: 4px; box-shadow: 0 0 0 1.5px rgba(236, 233, 223, .55), 0 4px 10px rgba(0, 0, 0, .3); }
+.pc.sub .mag span { font-size: 15px; }
+.pc.sub .nm { font-size: 13px; line-height: 1.05; white-space: normal; overflow-wrap: anywhere; min-height: 2.1em; display: flex; align-items: flex-end; justify-content: center; }
+.pc.sub .vl { font-size: 18px; }
+.pc.sub .mt { font-size: 11px; }
+.sixtag { position: absolute; top: -4px; left: calc(50% + 10px); z-index: 1; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--chalk); color: var(--slate, #17211c); font: 700 12px/18px var(--cond); }
+
 /* ---------- elenchi con foto */
 .list .it { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .list .it:last-child { border-bottom: 0; }
@@ -193,7 +207,9 @@ button:active { transform: scale(.96); }
 .capnote { margin: 10px 2px 10px; font-size: 14px; color: var(--dim); }
 .capnote b { color: var(--ball); font-weight: 600; }
 .todo .kv span:first-child { color: var(--dim); }
-.todo .btn { margin-top: 12px; }
+.todo { margin-bottom: 6px; }
+.todo .btn { margin-top: 0; }
+.todo .saved { margin-top: 0; }
 .saved { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(143, 220, 154, .1); color: var(--good); font-size: 14px; }
 details.fold > summary { list-style: none; cursor: pointer; }
 details.fold > summary::-webkit-details-marker { display: none; }
