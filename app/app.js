@@ -15,6 +15,21 @@ const SEED = [
   ["Mara", "OKC", "C", "T"], ["Edgecombe", "PHI", "G", "T"], ["Zubac", "IND", "C", "T"], ["Bailey", "UTA", "A", "T"],
   ["Sarr", "WAS", "C", "T"],
 ];
+// Giocatori già nelle altre squadre della lega (cognome, squadra NBA): non sono free agent
+const TAKEN_SEED = [
+  ["Wembanyama", "SAS"], ["Embiid", "PHI"], ["Davis", "WAS"], ["Barnes", "TOR"], ["Curry", "GSW"], ["Castle", "SAS"],
+  ["Reaves", "LAL"], ["Dybantsa", "WAS"], ["Brunson", "NYK"], ["Lendeborg", "GSW"], ["Clingan", "POR"], ["Gafford", "DAL"],
+  ["George", "BOS"], ["Peterson", "UTA"], ["Lillard", "POR"], ["Mobley", "CLE"], ["Markkanen", "UTA"], ["Harden", "CLE"], ["Kornet", "SAS"],
+  ["Jokic", "DEN"], ["Adebayo", "MIA"], ["Avdija", "POR"], ["Gilgeous-Alexander", "OKC"], ["Haliburton", "IND"], ["Durant", "HOU"],
+  ["George", "UTA"], ["Porter", "BKN"], ["Jaquez", "MIL"], ["Booker", "PHX"], ["Missi", "NOP"], ["Okongwu", "ATL"], ["Turner", "MIL"],
+  ["Green", "GSW"], ["Johnson", "ATL"], ["Fontecchio", "MIA"], ["Poole", "NOP"], ["Ball", "MIN"], ["Young", "WAS"],
+  ["Sengun", "HOU"], ["Antetokounmpo", "MIA"], ["Tatum", "BOS"], ["Herro", "MIL"], ["Murray", "DEN"], ["Acuff", "SAC"],
+  ["Irving", "DAL"], ["Williamson", "NOP"], ["Murphy", "NOP"], ["Kessler", "LAL"], ["White", "CHA"], ["Giddey", "CHI"],
+  ["Morant", "POR"], ["Robinson", "DET"], ["Kuminga", "MIN"], ["Kuzma", "MIL"], ["Duren", "DET"], ["Gobert", "MIN"], ["Hartenstein", "OKC"],
+  ["Towns", "NYK"], ["Siakam", "IND"], ["Randle", "BKN"], ["Mitchell", "CLE"], ["Maxey", "PHI"], ["Garland", "LAC"],
+  ["White", "BOS"], ["Robinson", "BOS"], ["Anunoby", "NYK"], ["Buzelis", "CHI"], ["Claxton", "CHI"], ["Edey", "MEM"],
+  ["Allen", "CLE"], ["Boozer", "MEM"], ["Brown", "PHI"], ["Leonard", "TOR"], ["Doncic", "LAL"], ["Green", "NOP"], ["Knueppel", "CHA"],
+];
 
 let state = loadState();
 let data = null;
@@ -39,12 +54,25 @@ const pct = f => { const v = Math.round((f - 1) * 100); return v === 0 ? "0%" : 
 const cls = f => (f > 1.005 ? "pos" : f < 0.995 ? "neg" : "");
 const shortName = n => { const p = String(n).split(" "); return p.length > 1 ? p.slice(1).join(" ") : n; };
 
+// Trova un giocatore per cognome e squadra (ignora Jr., III, ecc.)
+function findPid(sur, team) {
+  const s = norm(sur);
+  const tokens = n => norm(n).replace(/\./g, "").split(" ").filter(w => !["jr", "sr", "ii", "iii", "iv"].includes(w));
+  const hit = Object.entries(data.players).find(([, p]) => p.team === team && tokens(p.name).slice(1).join(" ").includes(s))
+    || Object.entries(data.players).find(([, p]) => p.team === team && tokens(p.name).includes(s));
+  return hit ? hit[0] : null;
+}
+
+function seedTaken() {
+  state.taken = TAKEN_SEED.map(([sur, team]) => findPid(sur, team)).filter(Boolean);
+  save();
+}
+
 function seedRoster() {
   const roster = [], lineup = { starters: [], sixth: null, bench: [], captain: null }, missing = [];
   for (const [sur, team, role, slot, cap] of SEED) {
-    const hit = Object.entries(data.players).find(([, p]) => p.team === team && norm(p.name).split(" ").pop() === norm(sur));
-    if (!hit) { missing.push(`${sur} (${team})`); continue; }
-    const pid = hit[0];
+    const pid = findPid(sur, team);
+    if (!pid) { missing.push(`${sur} (${team})`); continue; }
     roster.push({ pid, role });
     if (slot === "S") lineup.starters.push(pid);
     if (slot === "6") lineup.sixth = pid;
@@ -87,7 +115,7 @@ function matchText(v) {
 function render() {
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === state.tab));
   if (!data) { $("#view").innerHTML = `<div class="card muted">Caricamento dati…</div>`; return; }
-  ({ form: viewForm, players: viewPlayers, roster: viewRoster, settings: viewSettings })[state.tab]();
+  ({ form: viewForm, players: viewPlayers, roster: viewRoster, fa: viewFreeAgents, settings: viewSettings })[state.tab]();
 }
 
 function viewForm() {
@@ -231,6 +259,62 @@ function viewPlayers() {
   qi.oninput = () => { state.q = qi.value; clearTimeout(qi._t); qi._t = setTimeout(() => { render(); const n = $("#q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
 }
 
+// ------------------------------------------------------------------ free agent
+const roleOfPlayer = p => (p.pos === "F" ? "A" : p.pos);
+const isOut = p => !!p.injury && ["Out", "Suspension"].includes(p.injury.status);
+// valore "di forma" per giornata: rendimento recente × minuti previsti (0 se fermo)
+const formValue = (p, healthy = false) => (!healthy && isOut(p) ? 0 : Math.round(p.rate * p.minProj * 10) / 10);
+
+// punti attesi a giornata della formazione migliore con una certa rosa
+function rosterStrength(roster) {
+  const vals = roster.map(({ pid, role, value }) => ({ pid, role, value, played: false, resting: false, games: [] }));
+  const best = optimize(vals, state.settings)[0];
+  return best ? best.total : 0;
+}
+
+function viewFreeAgents() {
+  const mine = new Set(state.roster.map(r => r.pid));
+  const taken = new Set(state.taken || []);
+  const role = state.faRole || "G";
+  // chi sostituire: di default il tuo infortunato più "pesante" in quel ruolo
+  const myRole = state.roster.filter(r => r.role === role && data.players[r.pid]);
+  const outFirst = [...myRole].sort((a, b) => (isOut(data.players[b.pid]) - isOut(data.players[a.pid])) || (formValue(data.players[a.pid], true) - formValue(data.players[b.pid], true)));
+  let repl = state.faReplace && myRole.some(r => r.pid === state.faReplace) ? state.faReplace : (outFirst[0] || {}).pid;
+
+  const base = state.roster.filter(r => data.players[r.pid]).map(r => ({ ...r, value: formValue(data.players[r.pid]) }));
+  const baseStrength = rosterStrength(base);
+  const fa = Object.entries(data.players)
+    .filter(([pid, p]) => !mine.has(pid) && !taken.has(pid) && roleOfPlayer(p) === role && p.gp >= 3)
+    .map(([pid, p]) => ({ pid, p, value: formValue(p) }))
+    .sort((a, b) => b.value - a.value).slice(0, 15);
+  for (const f of fa) {
+    const swapped = base.filter(r => r.pid !== repl).concat([{ pid: f.pid, role, value: f.value }]);
+    f.gain = Math.round((rosterStrength(swapped) - baseStrength) * 10) / 10;
+  }
+  const rp = repl && data.players[repl];
+
+  let h = `<h2>Free agent · sostituzione per infortunio</h2>
+    <div class="seg" style="margin-bottom:10px">${[["G", "Guardie"], ["A", "Ali"], ["C", "Centri"]].map(([k, l]) =>
+      `<button data-far="${k}" class="${role === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="card"><div class="small muted" style="margin-bottom:6px">Al posto di</div>
+      <select id="faRepl">${myRole.map(r => { const p = data.players[r.pid];
+        return `<option value="${r.pid}" ${r.pid === repl ? "selected" : ""}>${esc(p.name)} · ${formValue(p, true)}${isOut(p) ? " · OUT" : ""}</option>`; }).join("")}</select>
+      ${rp ? `<div class="small muted" style="margin-top:8px">${isOut(rp) ? `${esc(rp.name)} è fermo: ${esc(rp.injury.comment)}` : `${esc(rp.name)} è disponibile: la sostituzione vale solo per infortuni gravi.`}</div>` : ""}
+    </div>
+    <div class="small muted" style="margin:0 4px 8px">Guadagno = punti in più a giornata della tua formazione migliore, con la forma attuale. Ruoli secondo ESPN: verifica quello Dunkest.</div>
+    <div class="card list">`;
+  h += fa.map(({ pid, p, value, gain }) => `<div class="it"><div class="grow" data-pid="${pid}"><div>${esc(p.name)} ${injTag(p)}</div>
+      <div class="small muted">${esc(p.team)} · forma ${value} · media ${p.avg} · ${p.minProj}'</div></div>
+      <div class="val ${gain > 0 ? "pos" : "muted"}" style="min-width:56px">${gain > 0 ? "+" : ""}${gain}</div>
+      <button class="chip" data-take="${pid}" title="Già preso da un'altra squadra">✕</button></div>`).join("") || `<div class="muted">Nessun free agent.</div>`;
+  h += `</div><div class="small muted" style="margin:0 4px">✕ = già preso da un'altra squadra della lega (si ripristina in Regole).</div>`;
+  $("#view").innerHTML = h;
+  document.querySelectorAll("[data-far]").forEach(b => b.onclick = () => { state.faRole = b.dataset.far; state.faReplace = null; save(); render(); });
+  $("#faRepl") && ($("#faRepl").onchange = e => { state.faReplace = e.target.value; save(); render(); });
+  document.querySelectorAll("[data-take]").forEach(b => b.onclick = () => { state.taken = [...(state.taken || []), b.dataset.take]; save(); render(); });
+  document.querySelectorAll("[data-pid]").forEach(el => el.onclick = () => openPlayer(el.dataset.pid));
+}
+
 function viewRoster() {
   const inRoster = new Set(state.roster.map(r => r.pid));
   let h = `<h2>La mia rosa (${state.roster.length})</h2><div class="card list">`;
@@ -303,13 +387,15 @@ function viewSettings() {
       <div class="kv"><span>Fonte</span><span>ESPN (box score, quote, infortuni)</span></div>
       <p class="muted">Punteggio: punti +1, rimb. dif. +1, rimb. off. +1,25, assist +1,5, recuperi +1,5, perse −1,5, stoppate +1,5, tiri e liberi sbagliati −1, bonus triple 3/4/5+, doppie/triple doppie +5/+10, quintetto +1, vittoria +5%.</p>
       ${modelCheck()}
-      <button class="btn sec" id="reseed">Ripristina rosa e formazione iniziali</button></div>`;
+      <button class="btn sec" id="reseed">Ripristina rosa e formazione iniziali</button>
+      <button class="btn sec" id="retaken" style="margin-top:8px">Ripristina elenco giocatori delle altre squadre</button></div>`;
   $("#view").innerHTML = h;
   document.querySelectorAll("[data-set]").forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S[i.dataset.set] = v; save(); } });
   document.querySelectorAll("[data-chk]").forEach(i => i.onchange = () => { S[i.dataset.chk] = i.checked; save(); });
   document.querySelectorAll("[data-form]").forEach(i => i.onchange = () => {
     S.formations = ALL.filter(f => document.querySelector(`[data-form="${f}"]`).checked); save();
   });
+  $("#retaken").onclick = () => { seedTaken(); alert(`Elenco ripristinato: ${state.taken.length} giocatori.`); };
   $("#reseed").onclick = () => { if (confirm("Ripristinare la rosa iniziale?")) { seedRoster(); state.tab = "form"; render(); } };
 }
 
@@ -417,6 +503,7 @@ async function loadData() {
     if (!data) { $("#view").innerHTML = `<div class="card">Impossibile caricare i dati. Sei offline?</div>`; return; }
   } finally { $("#refresh").textContent = "↻"; }
   if (!state.roster) seedRoster();
+  if (!state.taken) seedTaken();
   render();
 }
 
