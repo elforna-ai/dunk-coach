@@ -278,9 +278,9 @@ def build(cur_events, cur_games, old_games, injuries, today, params, check=None)
     for pid, p in m.players.items():
         p["injury"] = injuries.get(pid)
 
-    # ---- partite (finestra -21 / +21 giorni) e quote
+    # ---- partite (finestra -21 / +14 giorni: l'app mostra al massimo 12 giorni avanti) e quote
     lo = (today - dt.timedelta(days=21)).isoformat()
-    hi = (today + dt.timedelta(days=21)).isoformat()
+    hi = (today + dt.timedelta(days=14)).isoformat()
     games_out = []
     for e in cur_events:
         if not (lo <= e["date"] <= hi):
@@ -316,19 +316,24 @@ def build(cur_events, cur_games, old_games, injuries, today, params, check=None)
     projections = {}
     for pid, pl in m.players.items():
         out = []
-        for g, home in by_team.get(pl["team"], []):
+        for g, home in sorted(by_team.get(pl["team"], []), key=lambda x: x[0]["utc"]):
             opp = g["away"] if home else g["home"]
             b2b = prev_day(g["date"]) in team_dates.get(pl["team"], set())
             if_plays, parts = m.project(pid, opp, home, g.get("odds"), absences.get(pl["team"]), b2b)
             avail = Model.availability(pl, pl.get("injury"))
             parts["avail"] = avail
-            out.append({"gid": g["id"], "date": g["date"], "opp": opp, "home": home,
-                        "exp": round(avail * if_plays, 1), "ifPlays": round(if_plays, 1), "parts": parts})
+            pr = {"gid": g["id"], "date": g["date"], "opp": opp, "home": home,
+                  "exp": round(avail * if_plays, 1), "ifPlays": round(if_plays, 1)}
+            # il dettaglio del calcolo serve solo alla scheda giocatore (prime 4 partite):
+            # oltre si omette per alleggerire il file che l'iPhone scarica
+            if len(out) < 4:
+                pr["parts"] = parts
+            out.append(pr)
         if out:
             projections[pid] = out
 
     return {
-        "generatedAt": dt.datetime.now().isoformat(timespec="minutes"),
+        "generatedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "season": CURRENT,
         "params": m.P,
         "modelCheck": check,

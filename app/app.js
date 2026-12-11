@@ -59,6 +59,16 @@ const COURT_SVG = `<svg viewBox="0 0 300 330" preserveAspectRatio="none" aria-hi
   <path d="M8 8H292V322H8Z"/><path d="M110 8V128H190V8"/><circle cx="150" cy="128" r="32"/>
   <path d="M30 8V78A132 132 0 0 0 270 78V8"/><path d="M135 26H165"/><circle cx="150" cy="34" r="7"/>
   <path d="M112 322A38 38 0 0 1 188 322"/></svg>`;
+const ICON_X = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+// cognome; se in rosa c'è un omonimo aggiunge l'iniziale o, se serve, il nome intero
+const label = n => {
+  const sur = shortName(n);
+  const same = state.roster.map(r => data.players[r.pid]).filter(p => p && shortName(p.name) === sur);
+  if (same.length < 2) return sur;
+  const first = String(n).split(" ")[0];
+  // l'iniziale basta solo se non si ripete (Amen e Ausar Thompson sono entrambi "A.")
+  return same.filter(p => p.name[0] === first[0]).length > 1 ? `${first} ${sur}` : `${first[0]}. ${sur}`;
+};
 const shortName = n => { const p = String(n).split(" "); return p.length > 1 ? p.slice(1).join(" ") : n; };
 
 // Trova un giocatore per cognome e squadra (ignora Jr., III, ecc.)
@@ -92,6 +102,16 @@ function seedRoster() {
   save();
 }
 
+// età dei dati: generatedAt è in UTC (i file vecchi non hanno il fuso)
+const dataTime = () => { const g = data.generatedAt; return new Date(/Z|[+-]\d\d:\d\d$/.test(g) ? g : g + "Z"); };
+function dataAge() {
+  const min = Math.round((Date.now() - dataTime()) / 60000);
+  if (min < 60) return `${Math.max(min, 1)} min fa`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} ore fa`;
+  return `${Math.round(min / 1440)} giorni fa`;
+}
+const fmtTime = d => d.toLocaleString("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
 function gameDates() {
   const t = usToday();
   return [...new Set((data.games || []).map(g => g.date))].filter(d => d >= addDays(t, -3) && d <= addDays(t, 12)).sort();
@@ -124,10 +144,22 @@ function matchText(v) {
 
 // ------------------------------------------------------------------ viste
 function render() {
-  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === state.tab));
+  document.querySelectorAll(".tabs button").forEach(b => { const on = b.dataset.tab === state.tab; b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
   if (!data) { $("#view").innerHTML = `<div class="card muted">Caricamento dati…</div>`; return; }
   ({ form: viewForm, players: viewPlayers, roster: viewRoster, fa: viewFreeAgents, settings: viewSettings })[state.tab]();
+  // tutto ciò che apre una scheda giocatore è raggiungibile da tastiera e VoiceOver
+  document.querySelectorAll("#view [data-pid]").forEach(el => { el.setAttribute("role", "button"); el.tabIndex = 0; });
 }
+// un solo ascoltatore: tocco o Invio su un giocatore apre la sua scheda (non i pulsanti dentro la riga)
+function onPick(e) {
+  const el = e.target.closest("[data-pid]");
+  if (!el || e.target.closest("button, select, input") && !e.target.closest("button[data-pid]")) return;
+  if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  openPlayer(el.dataset.pid);
+}
+$("#view").addEventListener("click", onPick);
+$("#view").addEventListener("keydown", onPick);
 
 function viewForm() {
   ensureTurns();
@@ -144,12 +176,13 @@ function viewForm() {
     const i = state.turns.indexOf(d);
     h += `<button class="chip ${i >= 0 ? "on" : ""}" data-turn="${d}">${i >= 0 ? `<b>T${i + 1}</b>` : ""}${fmtDate(d)}</button>`;
   }
-  h += `</div><div class="hint">Date USA: le partite si giocano la notte italiana successiva.</div>`;
+  h += `</div><div class="hint">Date USA: si gioca la notte italiana successiva. Dati aggiornati ${dataAge()}.</div>`;
+  if (state.loadError) h += `<div class="warn" style="margin-top:10px">Aggiornamento non riuscito: stai vedendo i dati di ${esc(fmtTime(dataTime()))}. <button class="link" id="retry">Riprova</button></div>`;
 
   if (state.seedMissing && state.seedMissing.length)
     h += `<div class="warn" style="margin-top:10px">Non ho trovato nei dati: ${esc(state.seedMissing.join(", "))}. Aggiungili dalla scheda Rosa.</div>`;
 
-  if (!best) { $("#view").innerHTML = h + `<div class="card">Nessuna formazione valida con la rosa attuale.</div>`; bindForm(); return; }
+  if (!best) { $("#view").innerHTML = h + `<div class="card pad">Nessuna formazione valida: servono almeno 4 guardie, 4 ali e 2 centri in rosa e almeno un modulo attivo. Controlla le schede Rosa e Regole.</div>`; bindForm(); return; }
 
   h += `<div class="score"><div><div class="num">${best.total}</div>
         <div class="lbl">punti attesi con il modulo <b>${best.formation}</b></div></div>`;
@@ -167,8 +200,6 @@ function viewForm() {
     if (v.missing) warnings.push(`Giocatore senza dati in rosa`);
   }
   const restIn = [...best.starters, best.sixth].filter(v => v && v.resting);
-  if (restIn.length && S.restAverage)
-    warnings.push(`${restIn.map(v => shortName(v.name)).join(", ")}: squadra a riposo, conta la media stagionale (regola ufficiale Dunkest, anche se infortunato). Se nella vostra lega non vale, disattivala in Regole.`);
   // la formazione salvata deve avere 4 guardie, 4 ali e 2 centri tra i 10 schierati
   if (state.lineup && state.lineup.starters.length) {
     const L = state.lineup, ten = [...L.starters, L.sixth, ...L.bench].filter(Boolean);
@@ -178,29 +209,48 @@ function viewForm() {
   }
   if (anyPlayed) warnings.push("Giornata in corso: i vincoli Dunkest (chi ha già giocato non può entrare) sono applicati alla tua formazione attuale.");
   for (const w of warnings) h += `<div class="warn">${esc(w)}</div>`;
+  if (restIn.length && S.restAverage)
+    h += `<div class="hint" style="margin:0 2px 10px">${esc(restIn.map(v => label(v.name)).join(", ").replace(/, ([^,]*)$/, " e $1"))} ${restIn.length > 1 ? "riposano" : "riposa"}: conta la media stagionale, anche da infortunati (regola Dunkest, si cambia in Regole).</div>`;
 
   const card = v => { const isCap = best.captain && best.captain.pid === v.pid;
-    return `<div class="pc ${isCap ? "cap" : ""}" data-pid="${v.pid}">${isCap ? `<div class="badge" title="Capitano">C</div>` : ""}
+    return `<div class="pc ${isCap ? "cap" : ""}" data-pid="${v.pid}">${isCap ? `<div class="badge" aria-label="Capitano">×2</div>` : ""}
       <div class="mag"><span>${esc(initials(v.name))}</span><img src="${headshot(v.pid)}" alt="" onerror="this.remove()"></div>
-      <div class="nm">${esc(shortName(v.name))}</div><div class="vl">${v.value}</div><div class="mt">${v.role} · ${esc(matchText(v))}</div></div>`; };
+      <div class="nm">${esc(label(v.name))}</div><div class="vl">${v.value}</div><div class="mt">${v.role} · ${esc(matchText(v))}</div></div>`; };
   const line = r => best.starters.filter(v => v.role === r).map(card).join("");
-  h += `<div class="court">${COURT_SVG}<div class="line">${line("C")}</div><div class="line">${line("A")}</div><div class="line">${line("G")}</div></div>`;
+  h += `<div class="court" role="group" aria-label="Quintetto titolare">${COURT_SVG}<div class="line">${line("C")}</div><div class="line">${line("A")}</div><div class="line">${line("G")}</div></div>`;
+
+  const cap = best.captain;
+  if (cap) {
+    const top = best.starters.reduce((m, v) => (v.value > m.value ? v : m));
+    const why = top !== cap && top.resting ? ` ${esc(label(top.name))} vale di più ma è a riposo: la media non raddoppia.`
+      : top !== cap && top.played ? ` ${esc(label(top.name))} ha già giocato.` : "";
+    h += `<div class="capnote"><b>Capitano ${esc(label(cap.name))}</b>: ${cap.value} × ${S.captainMult} = ${Math.round(cap.value * S.captainMult * 10) / 10} punti.${why}</div>`;
+  }
+  const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+  const L0 = state.lineup;
+  const isSaved = L0 && same(L0.starters, best.starters.map(v => v.pid)) && L0.sixth === (best.sixth && best.sixth.pid)
+    && same(L0.bench, best.bench.map(v => v.pid)) && L0.captain === (cap && cap.pid);
+  h += `<div class="card pad todo">
+      <div class="kv"><span>6° uomo</span><span>${best.sixth ? esc(best.sixth.name) : "—"}</span></div>
+      <div class="kv"><span>Panchina</span><span>${best.bench.map(v => esc(label(v.name))).join(", ") || "—"}</span></div>
+      ${isSaved ? `<div class="saved">È la formazione che hai segnato come schierata${state.lineupSavedAt ? ` (${esc(fmtTime(new Date(state.lineupSavedAt)))})` : ""}.</div>`
+        : `<button class="btn" id="copyBest">Ho schierato questa formazione</button>
+           <div class="hint" style="text-align:center;margin-top:8px">Serve a giornata in corso: chi ha già giocato resta al suo posto.</div>`}
+    </div>`;
 
   const item = (v, extra = "") => `<div class="it" data-pid="${v.pid}">${avatar(v.pid, v.name, v.role)}
-      <div class="grow"><div class="nm2">${esc(v.name)} ${injTag(v.player)}${v.resting ? '<span class="tag rest">riposo</span>' : ""}${v.played ? '<span class="tag done">giocato</span>' : ""}</div>
+      <div class="grow"><div class="nm2">${esc(v.name)} ${injTag(v.player)}${v.played ? '<span class="tag done">giocato</span>' : ""}</div>
       <div class="small muted">${esc(v.team)} · ${esc(matchText(v))}${extra}</div></div><div class="val">${v.value}</div></div>`;
   h += `<div class="hint" style="margin-top:14px">Con il ${best.formation}, sesto uomo e panchina devono essere ${roleCount(reserveRoles(best.formation))}.</div>`;
-  h += `<h2 style="margin-top:12px">Sesto uomo <small>${Math.round(S.sixthMult * 100)}%</small></h2><div class="card list">${best.sixth ? item(best.sixth) : "—"}</div>`;
-  h += `<h2>Panchina <small>${Math.round(S.benchMult * 100)}%</small></h2><div class="card list">${best.bench.map(v => item(v)).join("") || "—"}</div>`;
-  h += `<h2>Tribuna <small>0%</small></h2><div class="card list">${best.tribune.map(v => item(v)).join("") || "—"}</div>`;
-
-  h += `<h2>Altri moduli</h2><div class="card list">${res.map(r => `<div class="it"><div class="grow">${r.formation}
-        <span class="small muted">capitano ${esc(r.captain ? shortName(r.captain.name) : "—")}</span></div><div class="val">${r.total}</div></div>`).join("")}</div>`;
-
-  h += `<h2>Formazione salvata su Dunkest</h2><div class="card pad">
-        <div class="small muted" style="margin-bottom:8px">Serve a turno in corso: chi ha già giocato resta vincolato al suo posto.</div>
-        <button class="btn sec" id="copyBest">Ho schierato quella consigliata</button>
-        <details style="margin-top:10px"><summary class="small">Modifica a mano</summary><div class="list">${lineupEditor(by)}</div></details></div>`;
+  const share = m => (m >= 1 ? "conta per intero" : m === 0.5 ? "conta metà" : m <= 0 ? "non conta" : `conta ${Math.round(m * 100)}%`);
+  h += `<h2 style="margin-top:12px">Sesto uomo <small>${share(S.sixthMult)}</small></h2><div class="card list">${best.sixth ? item(best.sixth) : "—"}</div>`;
+  h += `<h2>Panchina <small>${share(S.benchMult)}</small></h2><div class="card list">${best.bench.map(v => item(v)).join("") || "—"}</div>`;
+  h += `<details class="fold"><summary><h2>Tribuna <small>${best.tribune.length} giocatori, non contano</small></h2></summary>
+        <div class="card list">${best.tribune.map(v => item(v)).join("") || "—"}</div></details>`;
+  h += `<details class="fold"><summary><h2>Altri moduli <small>${res.length - 1} alternative</small></h2></summary><div class="card list">${res.map(r => `<div class="it"><div class="grow">${r.formation}
+        <div class="small muted">capitano ${esc(r.captain ? shortName(r.captain.name) : "—")}</div></div><div class="val ${r === best ? "" : "muted"}">${r.total}</div></div>`).join("")}</div></details>`;
+  h += `<details class="fold"><summary><h2>Modifica a mano <small>la formazione salvata su Dunkest</small></h2></summary>
+        <div class="card list">${lineupEditor(by)}</div></details>`;
 
   $("#view").innerHTML = h;
   bindForm(best);
@@ -212,7 +262,7 @@ function lineupEditor(by) {
   return state.roster.map(({ pid, role }) => {
     const v = by[pid]; const s = slot(pid);
     return `<div class="it"><div class="role">${role}</div><div class="grow">${esc(v ? v.name : pid)}</div>
-      <button class="chip ${L.captain === pid ? "on" : ""}" data-cap="${pid}">C</button>
+      <button class="chip ${L.captain === pid ? "on" : ""}" data-cap="${pid}" aria-label="Capitano ${esc(v ? v.name : pid)}" aria-pressed="${L.captain === pid}">×2</button>
       <select class="mini" data-slot="${pid}">${[["S", "Titolare"], ["6", "6° uomo"], ["B", "Panchina"], ["T", "Tribuna"]]
         .map(([k, l]) => `<option value="${k}" ${k === s ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
   }).join("");
@@ -225,11 +275,12 @@ function bindForm(best) {
     if (!state.turns.length) state.turns = [d];
     save(); render();
   });
-  document.querySelectorAll("[data-pid]").forEach(el => el.onclick = () => openPlayer(el.dataset.pid));
+  $("#retry") && ($("#retry").onclick = loadData);
   const cb = $("#copyBest");
   if (cb && best) cb.onclick = () => {
     state.lineup = { starters: best.starters.map(v => v.pid), sixth: best.sixth && best.sixth.pid,
                      bench: best.bench.map(v => v.pid), captain: best.captain && best.captain.pid };
+    state.lineupSavedAt = Date.now();
     save(); render();
   };
   document.querySelectorAll("[data-slot]").forEach(sel => sel.onchange = () => {
@@ -263,7 +314,7 @@ function viewPlayers() {
   }
   rows.sort((a, b) => b.pr.exp - a.pr.exp);
   let h = `<h2>Proiezioni <small>per data</small></h2><div class="chips">${dates.map(x => `<button class="chip ${x === d ? "on" : ""}" data-pd="${x}">${fmtDate(x)}</button>`).join("")}</div>
-    <div class="row" style="margin:10px 0"><input type="search" id="q" placeholder="Cerca giocatore o squadra" value="${esc(state.q || "")}"></div>
+    <div class="row" style="margin:10px 0"><input type="search" id="q" enterkeyhint="search" autocorrect="off" autocapitalize="none" placeholder="Cerca giocatore o squadra" value="${esc(state.q || "")}"></div>
     <div class="seg" style="margin-bottom:10px">${[["", "Tutti"], ["G", "Guardie"], ["A", "Ali"], ["C", "Centri"]].map(([k, l]) =>
       `<button data-rf="${k}" class="${state.roleFilter === k ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="card list">`;
@@ -274,7 +325,6 @@ function viewPlayers() {
   $("#view").innerHTML = h + `</div>`;
   document.querySelectorAll("[data-pd]").forEach(b => b.onclick = () => { state.playersDate = b.dataset.pd; save(); render(); });
   document.querySelectorAll("[data-rf]").forEach(b => b.onclick = () => { state.roleFilter = b.dataset.rf; save(); render(); });
-  document.querySelectorAll("[data-pid]").forEach(el => el.onclick = () => openPlayer(el.dataset.pid));
   const qi = $("#q");
   qi.oninput = () => { state.q = qi.value; clearTimeout(qi._t); qi._t = setTimeout(() => { render(); const n = $("#q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
 }
@@ -323,16 +373,15 @@ function viewFreeAgents() {
     </div>
     <div class="small muted" style="margin:0 4px 8px">Guadagno = punti in più a giornata della tua formazione migliore, con la forma attuale. Ruoli secondo ESPN: verifica quello Dunkest.</div>
     <div class="card list">`;
-  h += fa.map(({ pid, p, value, gain }) => `<div class="it">${avatar(pid, p.name, role)}<div class="grow" data-pid="${pid}"><div class="nm2">${esc(p.name)} ${injTag(p)}</div>
+  h += fa.map(({ pid, p, value, gain }) => `<div class="it" data-pid="${pid}">${avatar(pid, p.name, role)}<div class="grow"><div class="nm2">${esc(p.name)} ${injTag(p)}</div>
       <div class="small muted">${esc(p.team)} · forma ${value} · media ${p.avg}</div></div>
       <div class="val ${gain > 0 ? "pos" : "muted"}" style="min-width:56px">${gain > 0 ? "+" : ""}${gain}</div>
-      <button class="chip" data-take="${pid}" title="Già preso da un'altra squadra">✕</button></div>`).join("") || `<div class="muted">Nessun free agent.</div>`;
-  h += `</div><div class="small muted" style="margin:0 4px">✕ = già preso da un'altra squadra della lega (si ripristina in Regole).</div>`;
+      <button class="chip icon" data-take="${pid}" aria-label="Segna ${esc(p.name)} come già preso">${ICON_X}</button></div>`).join("") || `<div class="muted">Nessun free agent.</div>`;
+  h += `</div><div class="small muted" style="margin:0 4px">Tocca la croce per togliere un giocatore già preso da un'altra squadra della lega (si ripristina in Regole).</div>`;
   $("#view").innerHTML = h;
   document.querySelectorAll("[data-far]").forEach(b => b.onclick = () => { state.faRole = b.dataset.far; state.faReplace = null; save(); render(); });
   $("#faRepl") && ($("#faRepl").onchange = e => { state.faReplace = e.target.value; save(); render(); });
   document.querySelectorAll("[data-take]").forEach(b => b.onclick = () => { state.taken = [...(state.taken || []), b.dataset.take]; save(); render(); });
-  document.querySelectorAll("[data-pid]").forEach(el => el.onclick = () => openPlayer(el.dataset.pid));
 }
 
 function viewRoster() {
@@ -341,13 +390,13 @@ function viewRoster() {
   for (const r of ["G", "A", "C"]) {
     for (const { pid, role } of state.roster.filter(x => x.role === r)) {
       const p = data.players[pid];
-      h += `<div class="it">${avatar(pid, p ? p.name : "?", "")}<div class="grow" data-pid="${pid}"><div class="nm2">${esc(p ? p.name : pid)} ${injTag(p)}</div>
+      h += `<div class="it" data-pid="${pid}">${avatar(pid, p ? p.name : "?", "")}<div class="grow"><div class="nm2">${esc(p ? p.name : pid)} ${injTag(p)}</div>
         <div class="small muted">${esc(p ? p.team : "")} · media ${p ? p.avg : "-"} FPT · ${p ? p.min : "-"}'</div></div>
         <select class="mini" data-role="${pid}">${["G", "A", "C"].map(x => `<option ${x === role ? "selected" : ""}>${x}</option>`).join("")}</select>
-        <button class="chip" data-del="${pid}">✕</button></div>`;
+        <button class="chip icon" data-del="${pid}" aria-label="Togli ${esc(p ? p.name : pid)} dalla rosa">${ICON_X}</button></div>`;
     }
   }
-  h += `</div><h2>Aggiungi giocatore</h2><input type="search" id="add" placeholder="Nome giocatore (es. Jokic)" value="${esc(state.addQ || "")}"><div class="card list" style="margin-top:8px">`;
+  h += `</div><h2>Aggiungi giocatore</h2><input type="search" id="add" enterkeyhint="search" autocorrect="off" autocapitalize="none" placeholder="Nome giocatore (es. Jokic)" value="${esc(state.addQ || "")}"><div class="card list" style="margin-top:8px">`;
   const q = norm(state.addQ || "");
   if (q.length >= 2) {
     const hits = Object.entries(data.players).filter(([pid, p]) => !inRoster.has(pid) && norm(p.name).includes(q)).slice(0, 12);
@@ -358,6 +407,8 @@ function viewRoster() {
   document.querySelectorAll("[data-role]").forEach(s => s.onchange = () => { state.roster.find(r => r.pid === s.dataset.role).role = s.value; save(); render(); });
   document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
     const pid = b.dataset.del;
+    const pn = data.players[pid] ? data.players[pid].name : "questo giocatore";
+    if (!confirm(`Togliere ${pn} dalla rosa? Esce anche dalla formazione salvata.`)) return;
     state.roster = state.roster.filter(r => r.pid !== pid);
     if (state.lineup) {
       const L = state.lineup;
@@ -371,7 +422,6 @@ function viewRoster() {
     state.roster.push({ pid: b.dataset.add, role: p.pos === "F" ? "A" : p.pos });
     state.addQ = ""; save(); render();
   });
-  document.querySelectorAll("[data-pid]").forEach(el => el.onclick = () => openPlayer(el.dataset.pid));
   const a = $("#add");
   a.oninput = () => { state.addQ = a.value; clearTimeout(a._t); a._t = setTimeout(() => { render(); const n = $("#add"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
 }
@@ -390,32 +440,40 @@ function modelCheck() {
 
 function viewSettings() {
   const S = state.settings;
-  const num = (k, label, step) => `<div class="set"><div>${label}</div><input type="number" step="${step}" data-set="${k}" value="${S[k]}"></div>`;
+  const num = (k, label, step, min, max) => `<div class="set"><div>${label}</div><input type="number" inputmode="decimal" step="${step}" min="${min}" max="${max}" data-set="${k}" value="${S[k]}"></div>`;
   const ALL = ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"];
   let h = `<h2>Regole della lega</h2><div class="card">
-    ${num("captainMult", "Moltiplicatore capitano", 0.1)}
-    ${num("sixthMult", "6° uomo (1 = 100%)", 0.05)}
-    ${num("benchMult", "Panchina (0.5 = 50%)", 0.05)}
+    ${num("captainMult", "Moltiplicatore capitano", 0.1, 1, 3)}
+    ${num("sixthMult", "6° uomo (1 = 100%)", 0.05, 0, 1)}
+    ${num("benchMult", "Panchina (0.5 = 50%)", 0.05, 0, 1)}
     <div class="set"><div>Giocatori schierati<div class="small muted">5 titolari, 6° uomo e 4 in panchina: sempre 4 guardie, 4 ali e 2 centri</div></div><span>10</span></div>
     <div class="set"><div>Squadra a riposo: prende la sua media<div class="small muted">Regola ufficiale Dunkest</div></div>
       <input type="checkbox" data-chk="restAverage" ${S.restAverage ? "checked" : ""}></div></div>
     <h2>Moduli ammessi <small>guardie-ali-centri</small></h2><div class="card">${ALL.map(f =>
       `<div class="set"><div>${f}</div><input type="checkbox" data-form="${f}" ${S.formations.includes(f) ? "checked" : ""}></div>`).join("")}</div>
     <h2>Dati</h2><div class="card small">
-      <div class="kv"><span>Aggiornati</span><span>${esc(data.generatedAt.replace("T", " "))}</span></div>
-      <div class="kv"><span>Giocatori</span><span>${Object.keys(data.players).length}</span></div>
+      <div class="kv"><span>Aggiornati</span><span>${esc(fmtTime(dataTime()))} (${dataAge()})</span></div>
+      <div class="kv"><span>Giocatori nei dati</span><span>${Object.keys(data.players).length}</span></div>
       <div class="kv"><span>Fonte</span><span>ESPN (box score, quote, infortuni)</span></div>
       <p class="muted">Punteggio: punti +1, rimb. dif. +1, rimb. off. +1,25, assist +1,5, recuperi +1,5, perse −1,5, stoppate +1,5, tiri e liberi sbagliati −1, bonus triple 3/4/5+, doppie/triple doppie +5/+10, quintetto +1, vittoria +5%.</p>
       ${modelCheck()}
       <button class="btn sec" id="reseed">Ripristina rosa e formazione iniziali</button>
       <button class="btn sec" id="retaken" style="margin-top:8px">Ripristina elenco giocatori delle altre squadre</button></div>`;
   $("#view").innerHTML = h;
-  document.querySelectorAll("[data-set]").forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S[i.dataset.set] = v; save(); } });
-  document.querySelectorAll("[data-chk]").forEach(i => i.onchange = () => { S[i.dataset.chk] = i.checked; save(); });
-  document.querySelectorAll("[data-form]").forEach(i => i.onchange = () => {
-    S.formations = ALL.filter(f => document.querySelector(`[data-form="${f}"]`).checked); save();
+  const saved = el => { const r = el.closest(".set"); r.classList.remove("ok"); void r.offsetWidth; r.classList.add("ok"); };
+  document.querySelectorAll("[data-set]").forEach(i => i.onchange = () => {
+    const v = parseFloat(String(i.value).replace(",", "."));
+    if (isNaN(v)) { i.value = S[i.dataset.set]; return; }
+    S[i.dataset.set] = Math.min(+i.max, Math.max(+i.min, v)); i.value = S[i.dataset.set];
+    save(); saved(i);
   });
-  $("#retaken").onclick = () => { seedTaken(); alert(`Elenco ripristinato: ${state.taken.length} giocatori.`); };
+  document.querySelectorAll("[data-chk]").forEach(i => i.onchange = () => { S[i.dataset.chk] = i.checked; save(); saved(i); });
+  document.querySelectorAll("[data-form]").forEach(i => i.onchange = () => {
+    const next = ALL.filter(f => document.querySelector(`[data-form="${f}"]`).checked);
+    if (!next.length) { i.checked = true; alert("Serve almeno un modulo."); return; }
+    S.formations = next; save(); saved(i);
+  });
+  $("#retaken").onclick = () => { if (!confirm("Ripristinare l'elenco iniziale dei giocatori delle altre squadre? Le croci messe a mano in Free agent si perdono.")) return; seedTaken(); alert(`Elenco ripristinato: ${state.taken.length} giocatori.`); };
   $("#reseed").onclick = () => { if (confirm("Ripristinare la rosa iniziale?")) { seedRoster(); state.tab = "form"; render(); } };
 }
 
@@ -441,11 +499,11 @@ function openPlayer(pid) {
       <div class="prof-photo"><span>${esc(initials(p.name))}</span>
         <img src="${headshot(pid)}" alt="" onerror="this.remove()"></div>
       <div class="grow">
-        <div class="prof-name">${esc(p.name)}</div>
+        <div class="prof-name" id="sheetTitle">${esc(p.name)}</div>
         <div class="row small" style="gap:6px;margin-top:4px">
           <img class="logo" src="${teamLogo(p.team)}" alt="" onerror="this.remove()">
           <span>${esc(p.team)} · ${ROLE_LABEL[role]}</span>${mine ? '<span class="tag mine">mio</span>' : ""}${injTag(p)}</div>
-      </div><button class="ghost" id="close" aria-label="Chiudi">✕</button></div>`;
+      </div><button class="ghost" id="close" aria-label="Chiudi">${ICON_X}</button></div>`;
   if (p.injury) h += `<div class="warn" style="margin-top:12px">${esc(p.injury.status)}: ${esc(p.injury.comment)}</div>`;
 
   // numeri principali
@@ -505,23 +563,35 @@ function openPlayer(pid) {
         <td>${l.min}</td><td>${pts}</td><td>${or + dr}</td><td>${ast}</td><td>${stl}</td><td>${blk}</td><td>${to}</td><td>${fgm}/${fga}</td><td>${l.fpt}</td></tr>`;
     }).join("")}</table></div>`;
 
+  sheetReturn = document.activeElement;
   $("#sheet .sheet-body").innerHTML = h;
   $("#sheet").classList.remove("hidden");
+  document.body.classList.add("locked");
   $("#sheet .sheet-body").scrollTop = 0;
   $("#close").onclick = closeSheet;
+  $("#close").focus({ preventScroll: true });
 }
-const closeSheet = () => $("#sheet").classList.add("hidden");
+let sheetReturn = null;
+function closeSheet() {
+  $("#sheet").classList.add("hidden");
+  document.body.classList.remove("locked");
+  if (sheetReturn && document.contains(sheetReturn)) sheetReturn.focus({ preventScroll: true });
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#sheet").classList.contains("hidden")) closeSheet(); });
 $("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
 
 // ------------------------------------------------------------------ avvio
 async function loadData() {
-  $("#refresh").textContent = "…";
+  $("#refresh").classList.add("busy");
   try {
     const r = await fetch("data.json?t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
     data = await r.json();
+    state.loadError = false;
   } catch (e) {
-    if (!data) { $("#view").innerHTML = `<div class="card">Impossibile caricare i dati. Sei offline?</div>`; return; }
-  } finally { $("#refresh").textContent = "↻"; }
+    state.loadError = true;
+    if (!data) { $("#view").innerHTML = `<div class="card pad">Non riesco a scaricare i dati: controlla la connessione. <button class="btn sec" id="retry" style="margin-top:10px">Riprova</button></div>`; $("#retry").onclick = loadData; return; }
+  } finally { $("#refresh").classList.remove("busy"); }
   if (!state.roster) seedRoster();
   if (!state.taken) seedTaken();
   render();
