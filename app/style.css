@@ -223,3 +223,31 @@ body.locked { overflow: hidden; }
 [role="button"]:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; border-radius: 10px; }
 ::selection { background: rgba(242, 140, 40, .35); color: var(--chalk); }
 @media (prefers-reduced-motion: reduce) { .set.ok { animation: none; } details.fold > summary h2::after { transition: none; } }
+
+/* ---------- avvio: la palla disegnata col gesso, poi riempita
+   0-420ms contorno, 200-620ms cuciture, 380-640ms colore + leggero "pop", 520-760ms scritta.
+   Esce con una dissolvenza da 220ms quando i dati sono pronti (minimo 900ms). */
+#splash { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 18px;
+  background: var(--board); transition: opacity 220ms ease-out, visibility 0s linear 220ms;
+  animation: sp-failsafe 0s linear 3.5s forwards; }
+#splash.out { opacity: 0; visibility: hidden; }
+.sp-ball { width: 112px; height: 112px; overflow: visible; animation: sp-pop 260ms cubic-bezier(.34, 1.56, .64, 1) 380ms both; }
+.sp-rim, .sp-seam { fill: none; stroke: var(--chalk); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.sp-rim { animation: sp-draw 420ms cubic-bezier(.65, 0, .35, 1) forwards, sp-ink 240ms ease-out 400ms forwards; }
+.sp-seam { stroke-width: 2.6; animation: sp-draw 300ms cubic-bezier(.65, 0, .35, 1) forwards, sp-ink 240ms ease-out 400ms forwards; }
+.s1 { animation-delay: 200ms, 400ms; } .s2 { animation-delay: 260ms, 400ms; }
+.s3 { animation-delay: 300ms, 400ms; } .s4 { animation-delay: 320ms, 400ms; }
+.sp-fill { fill: var(--ball); opacity: 0; transform-origin: 50px 50px; animation: sp-fill 260ms ease-out 380ms forwards; }
+.sp-word { font: 700 34px/1 var(--cond); letter-spacing: .02em; color: var(--chalk); opacity: 0; transform: translateY(8px);
+  animation: sp-rise 240ms cubic-bezier(.2, .8, .2, 1) 520ms forwards; }
+@keyframes sp-draw { to { stroke-dashoffset: 0; } }
+@keyframes sp-ink { to { stroke: var(--ball-ink); } }
+@keyframes sp-fill { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+@keyframes sp-pop { from { transform: scale(.92); } to { transform: scale(1); } }
+@keyframes sp-rise { to { opacity: 1; transform: none; } }
+@keyframes sp-failsafe { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) {
+  .sp-ball, .sp-rim, .sp-seam, .sp-fill, .sp-word { animation: none; }
+  .sp-rim, .sp-seam { stroke-dashoffset: 0; stroke: var(--ball-ink); }
+  .sp-fill, .sp-word { opacity: 1; transform: none; }
+}

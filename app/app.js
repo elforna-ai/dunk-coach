@@ -584,6 +584,14 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#sheet
 $("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
 
 // ------------------------------------------------------------------ avvio
+// la schermata d'avvio resta almeno il tempo dell'animazione, poi sparisce appena i dati sono pronti
+const splashStart = performance.now();
+function hideSplash() {
+  const s = $("#splash"); if (!s || s.classList.contains("out")) return;
+  const min = matchMedia("(prefers-reduced-motion: reduce)").matches ? 300 : 900;
+  setTimeout(() => { s.classList.add("out"); setTimeout(() => s.remove(), 300); }, Math.max(0, min - (performance.now() - splashStart)));
+}
+
 async function loadData() {
   $("#refresh").classList.add("busy");
   try {
@@ -594,7 +602,7 @@ async function loadData() {
   } catch (e) {
     state.loadError = true;
     if (!data) { $("#view").innerHTML = `<div class="card pad">Non riesco a scaricare i dati: controlla la connessione. <button class="btn sec" id="retry" style="margin-top:10px">Riprova</button></div>`; $("#retry").onclick = loadData; return; }
-  } finally { $("#refresh").classList.remove("busy"); }
+  } finally { $("#refresh").classList.remove("busy"); hideSplash(); }
   if (!state.roster) seedRoster();
   if (!state.taken) seedTaken();
   render();
