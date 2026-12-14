@@ -7,7 +7,7 @@ in base alle proiezioni dei punti Dunkest (FPT) per ogni partita.
 
 | Cartella | Cosa c'è |
 |---|---|
-| `pipeline/aggiorna.py` | Scarica i dati (ESPN), calcola gli FPT di ogni partita e le proiezioni, scrive `app/data.json` |
+| `pipeline/aggiorna.py` | Scarica i dati (ESPN), calcola gli FPT di ogni partita, le proiezioni e le giornate Dunkest, scrive `app/data.json` |
 | `app/` | L'app per iPhone (web app installabile): `index.html`, `app.js`, `optimizer.js`, `style.css` |
 | `test/` | Test dell'ottimizzatore (`node --test test/`) |
 | `cache/` | Partite già scaricate (non si riscaricano) |
@@ -42,6 +42,21 @@ Risultato attuale (2026-27, giocatori con almeno 15' previsti):
 Cosa è risultato utile: forma recente (~20 partite), difesa avversaria sul ruolo, quote, compagni assenti.
 Cosa non ha migliorato le stime ed è stato azzerato: storico contro la singola squadra, partite a senso unico,
 back-to-back, fattore casa.
+
+## Giornate e turni (automatici)
+
+L'app non chiede più di scegliere le date: la giornata in corso e i suoi turni si calcolano da soli.
+
+- Da Dunkest (`/api/stats/dunkest/week/rounds`) si legge solo **quanti turni** ha ogni giornata.
+- Ogni turno è un giorno di partite (date USA), in ordine, saltando i giorni senza partite e la finale della NBA Cup.
+- In una giornata **ogni squadra conta una volta**, con la sua prima partita: una partita tra due squadre che hanno
+  già giocato non fa parte della giornata; se ne ha già giocato una sola, conta solo per l'altra
+  (nell'app Dunkest è la squadra in grigio).
+- **A riposo** (media stagionale nel T1, anche da infortunati, senza raddoppio da capitano) è solo una squadra
+  che non gioca in nessun turno della giornata. Un infortunato la cui squadra gioca prende 0.
+
+Regole verificate su tutte le giornate G1-G20 del 2026-27. A ogni aggiornamento lo script confronta il T1 dell'ultima
+giornata giocata con i dati Dunkest: se non coincidono l'app mostra un avviso.
 
 ## Provare l'app sul PC
 

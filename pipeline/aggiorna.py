@@ -26,6 +26,10 @@ CACHE = os.path.join(ROOT, "cache", "games")
 OUT = os.path.join(ROOT, "app", "data.json")
 
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
+# Dunkest: quanti turni ha ogni giornata (le date si ricavano dal calendario ESPN)
+DUNKEST_ROUNDS = "https://www.dunkest.com/api/stats/dunkest/week/rounds"
+DUNKEST_TABLE = "https://www.dunkest.com/api/stats/table"
+DUNKEST_SEASON = 29  # 2026-27
 CACHE_VERSION = 2  # 2: stoppate subite + quote di chiusura
 
 # Stagioni: (etichetta, inizio, fine) in date USA
@@ -92,13 +96,16 @@ def scoreboard(start, end, today):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 day = json.load(f)
-        else:
+            if any("cupFinal" not in e for e in day):  # cache di una versione precedente
+                day = None
+        if day is None:
             day = []
             for ev in get(f"{ESPN}/scoreboard?dates={d:%Y%m%d}").get("events", []):
                 if ev.get("season", {}).get("type") != 2:  # solo regular season (Cup inclusa)
                     continue
                 c = ev["competitions"][0]
                 teams = {x["homeAway"]: x for x in c["competitors"]}
+                notes = " ".join(n.get("headline") or "" for n in c.get("notes") or [])
                 day.append({
                     "id": ev["id"],
                     "utc": ev["date"],
@@ -108,6 +115,8 @@ def scoreboard(start, end, today):
                     "away": team(teams["away"]["team"]["abbreviation"]),
                     "homeScore": to_int(teams["home"].get("score")),
                     "awayScore": to_int(teams["away"].get("score")),
+                    # la finale della NBA Cup non vale per la regular season né per Dunkest
+                    "cupFinal": "Championship" in notes,
                 })
             closed = d < today - dt.timedelta(days=1) and all(
                 e["status"] in ("STATUS_FINAL", "STATUS_POSTPONED", "STATUS_CANCELED") for e in day)
@@ -261,6 +270,95 @@ def load_injuries():
     return out
 
 
+# ---------------------------------------------------------------- giornate Dunkest
+def dunkest_rounds(week, cache, cached_ok):
+    """Numero di turni della giornata `week` secondo Dunkest (in cache per le giornate passate)."""
+    key = str(week)
+    if cached_ok and key in cache:
+        return cache[key]
+    try:
+        n = len(get(f"{DUNKEST_ROUNDS}?season_id={DUNKEST_SEASON}&week_number={week}"))
+    except Exception as ex:  # noqa: BLE001
+        print(f"  ! turni della giornata {week} non disponibili: {ex}")
+        return cache.get(key)
+    if n:
+        cache[key] = n
+    return n or None
+
+
+def build_giornate(cur_events, today):
+    """
+    Giornate e turni come li fa Dunkest, ricavati da due regole verificate su G1-G20 (2026-27):
+    - ogni turno è un giorno di partite (date USA), uno dopo l'altro, saltando i giorni senza partite
+      e la finale della NBA Cup; Dunkest dice solo quanti turni ha ogni giornata;
+    - in una giornata ogni squadra conta una volta sola: vale la sua prima partita. Una partita tra
+      due squadre che hanno già giocato non fa parte della giornata; se ne ha già giocato una sola,
+      conta solo per l'altra (nell'app Dunkest la squadra che ha già giocato è in grigio).
+    Una squadra che non gioca in nessun turno è "a riposo".
+    """
+    path = os.path.join(ROOT, "cache", "dunkest_rounds.json")
+    cache = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            cache = json.load(f)
+    days = {}
+    for e in cur_events:
+        if e.get("cupFinal") or e["status"] in ("STATUS_POSTPONED", "STATUS_CANCELED"):
+            continue
+        days.setdefault(e["date"], []).append(e)
+    seq = sorted(days)
+    all_teams = {t for e in cur_events for t in (e["home"], e["away"])}
+    horizon = (today + dt.timedelta(days=14)).isoformat()
+    old = (today - dt.timedelta(days=3)).isoformat()
+    giornate, i, week = [], 0, 1
+    while i < len(seq) and seq[i] <= horizon:
+        n = dunkest_rounds(week, cache, cached_ok=seq[i] < old)
+        if not n:
+            break
+        played, rounds = set(), []
+        for t, d in enumerate(seq[i:i + n], 1):
+            games = []
+            for e in sorted(days[d], key=lambda x: x["utc"]):
+                counts = [x for x in (e["away"], e["home"]) if x not in played]
+                if counts:
+                    games.append({"id": e["id"], "counts": counts})
+            for g in games:
+                played.update(g["counts"])
+            rounds.append({"t": t, "date": d, "games": games})
+        complete = len(rounds) == n  # il calendario ESPN scaricato copre tutti i turni
+        giornate.append({"n": week, "rounds": rounds, "complete": complete,
+                         "resting": sorted(all_teams - played) if complete else []})
+        i += n
+        week += 1
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(cache, f)
+    return giornate
+
+
+def check_giornate(giornate, today):
+    """Controllo: le squadre del T1 dell'ultima giornata giocata devono essere quelle che Dunkest conta."""
+    done = [g for g in giornate if g["complete"] and g["rounds"][-1]["date"] < today.isoformat()]
+    if not done:
+        return None
+    g = done[-1]
+    r = g["rounds"][0]
+    q = "&".join([f"season_id={DUNKEST_SEASON}", "mode=dunkest", "stats_type=tot", f"weeks[]={g['n']}", "rounds[]=1"]
+                 + [f"teams[]={k}" for k in range(1, 31)] + [f"positions[]={k}" for k in (1, 2, 3)]
+                 + ["min_cr=4", "max_cr=35", "sort_by=pdk", "sort_order=desc"])
+    try:
+        rows = get(f"{DUNKEST_TABLE}?{q}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"  ! controllo giornate non riuscito: {ex}")
+        return None
+    actual = {x["team_code"] for x in rows}
+    mine = {t for x in r["games"] for t in x["counts"]}
+    # i giocatori scambiati compaiono con la squadra nuova: qualche squadra in più è normale
+    ok = bool(actual) and mine <= actual and len(actual - mine) <= 4
+    print(f"Controllo giornate: G{g['n']} T1 {r['date']} {'ok' if ok else 'DIVERSO da Dunkest'}")
+    return {"n": g["n"], "date": r["date"], "ok": ok}
+
+
 # ---------------------------------------------------------------- proiezioni
 def load_params():
     """Pesi tarati da verifica.py (se presenti) e l'esito della verifica."""
@@ -272,7 +370,7 @@ def load_params():
     return dict(DEFAULT), None
 
 
-def build(cur_events, cur_games, old_games, injuries, today, params, check=None):
+def build(cur_events, cur_games, old_games, injuries, today, params, check=None, giornate=None, gcheck=None):
     old = OldSeason(old_games) if old_games else None
     m = Model(cur_games, old, params)
     for pid, p in m.players.items():
@@ -339,6 +437,8 @@ def build(cur_events, cur_games, old_games, injuries, today, params, check=None)
         "modelCheck": check,
         "teams": m.teams,
         "games": games_out,
+        "giornate": [g for g in (giornate or []) if g["rounds"][-1]["date"] >= lo],
+        "giornateCheck": gcheck,
         "players": m.players,
         "projections": projections,
     }
@@ -360,7 +460,12 @@ def main():
     injuries = load_injuries()
     print(f"Infortuni: {len(injuries)} giocatori in lista")
     params, check = load_params()
-    data = build(cur_events, cur_games, old_games, injuries, today, params, check)
+    giornate = build_giornate(cur_events, today)
+    gcheck = check_giornate(giornate, today)
+    cur = next((g for g in giornate if g["rounds"][-1]["date"] >= today.isoformat()), None)
+    if cur:
+        print(f"Giornata {cur['n']}: " + ", ".join(f"T{r['t']} {r['date']} ({len(r['games'])} partite)" for r in cur["rounds"]))
+    data = build(cur_events, cur_games, old_games, injuries, today, params, check, giornate, gcheck)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))

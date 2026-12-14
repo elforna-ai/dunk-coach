@@ -117,6 +117,21 @@ function gameDates() {
   return [...new Set((data.games || []).map(g => g.date))].filter(d => d >= addDays(t, -3) && d <= addDays(t, 12)).sort();
 }
 
+// ---- giornate Dunkest: calcolate dai dati (pipeline), nessuna data da scegliere a mano
+const giornate = () => (data.giornate || []).filter(g => g.rounds && g.rounds.length);
+const lastDate = g => g.rounds[g.rounds.length - 1].date;
+// la giornata in corso o la prossima: resta "in corso" fino all'ultimo turno compreso (date USA)
+function currentGiornata() {
+  const G = giornate();
+  return G.find(g => lastDate(g) >= usToday()) || G[G.length - 1] || null;
+}
+let gView = null; // giornata scelta con le frecce (solo finché l'app resta aperta)
+function viewedGiornata() {
+  const cur = currentGiornata();
+  return (cur && giornate().find(g => g.n === gView)) || cur;
+}
+
+// vecchio sistema (dati senza giornate): turni = date scelte a mano
 function ensureTurns() {
   const dates = gameDates();
   const t = usToday();
@@ -139,7 +154,8 @@ function injTag(p) {
 
 function matchText(v) {
   if (v.resting) return "riposo";
-  return v.games.map(g => (g.final ? `✓ ${g.opp} ${g.fpt}` : `${g.proj && g.proj.home ? "vs" : "@"} ${g.opp}`)).join(" · ");
+  if (!v.games.length) return "non gioca";
+  return v.games.map(g => (g.t ? `T${g.t} ` : "") + (g.final ? `✓ ${g.opp} ${g.fpt}` : `${g.proj && g.proj.home ? "vs" : "@"} ${g.opp}`)).join(" · ");
 }
 
 // ------------------------------------------------------------------ viste
@@ -162,21 +178,40 @@ $("#view").addEventListener("click", onPick);
 $("#view").addEventListener("keydown", onPick);
 
 function viewForm() {
-  ensureTurns();
   const S = state.settings;
-  const vals = giornataValues(data, state.roster, state.turns, S);
+  const gio = viewedGiornata();
+  if (!gio) ensureTurns();
+  const vals = giornataValues(data, state.roster, gio || state.turns, S);
   const anyPlayed = vals.some(v => v.played);
   const res = optimize(vals, S, anyPlayed ? state.lineup : null);
   const best = res[0];
   const by = Object.fromEntries(vals.map(v => [v.pid, v]));
   const current = state.lineup && state.lineup.starters.length ? scoreLineup(vals, S, state.lineup) : null;
 
-  let h = `<h2>Giornata <small>tocca i turni</small></h2><div class="chips">`;
-  for (const d of gameDates()) {
-    const i = state.turns.indexOf(d);
-    h += `<button class="chip ${i >= 0 ? "on" : ""}" data-turn="${d}">${i >= 0 ? `<b>T${i + 1}</b>` : ""}${fmtDate(d)}</button>`;
+  let h = "";
+  if (gio) {
+    const G = giornate(), k = G.indexOf(gio), cur = currentGiornata();
+    const state_ = gio === cur ? (gio.rounds[0].date <= usToday() ? "in corso" : "prossima") : lastDate(gio) < usToday() ? "giocata" : "successiva";
+    h += `<div class="gnav"><button class="ghost" data-gnav="-1" ${k > 0 ? "" : "disabled"} aria-label="Giornata precedente">‹</button>
+          <h2>Giornata ${gio.n} <small>${state_}</small></h2>
+          <button class="ghost" data-gnav="1" ${k < G.length - 1 ? "" : "disabled"} aria-label="Giornata successiva">›</button></div><div class="chips">`;
+    for (const r of gio.rounds)
+      h += `<span class="chip on"><b>T${r.t}</b>${fmtDate(r.date)} · ${r.games.length} ${r.games.length === 1 ? "partita" : "partite"}</span>`;
+    h += `</div><div class="hint">Turni calcolati in automatico come su Dunkest. Date USA: si gioca la notte italiana successiva. Dati aggiornati ${dataAge()}.</div>`;
+    if (gio.complete === false)
+      h += `<div class="warn" style="margin-top:10px">Il calendario di questa giornata non è ancora completo: chi non ha partite risulta senza punti, non a riposo.</div>`;
+    else if (gio.resting && gio.resting.length)
+      h += `<div class="hint">A riposo (prendono la media nel T1, senza raddoppio da capitano): ${esc(gio.resting.join(", "))}.</div>`;
+    if (data.giornateCheck && data.giornateCheck.ok === false)
+      h += `<div class="warn" style="margin-top:10px">Sulla giornata ${data.giornateCheck.n} il calendario calcolato non coincide con quello di Dunkest: confronta i turni con l'app Dunkest prima di schierare.</div>`;
+  } else {
+    h += `<h2>Giornata <small>tocca i turni</small></h2><div class="chips">`;
+    for (const d of gameDates()) {
+      const i = state.turns.indexOf(d);
+      h += `<button class="chip ${i >= 0 ? "on" : ""}" data-turn="${d}">${i >= 0 ? `<b>T${i + 1}</b>` : ""}${fmtDate(d)}</button>`;
+    }
+    h += `</div><div class="hint">Date USA: si gioca la notte italiana successiva. Dati aggiornati ${dataAge()}.</div>`;
   }
-  h += `</div><div class="hint">Date USA: si gioca la notte italiana successiva. Dati aggiornati ${dataAge()}.</div>`;
   if (state.loadError) h += `<div class="warn" style="margin-top:10px">Aggiornamento non riuscito: stai vedendo i dati di ${esc(fmtTime(dataTime()))}. <button class="link" id="retry">Riprova</button></div>`;
 
   if (state.seedMissing && state.seedMissing.length)
@@ -206,6 +241,16 @@ function viewForm() {
     const n = r => ten.filter(id => (by[id] || {}).role === r).length;
     if (ten.length === 10 && (n("G") !== LINEUP_ROLES.G || n("A") !== LINEUP_ROLES.A || n("C") !== LINEUP_ROLES.C))
       warnings.push(`La formazione salvata ha ${n("G")} guardie, ${n("A")} ali e ${n("C")} centri: su Dunkest i 10 schierati devono essere 4 guardie, 4 ali e 2 centri.`);
+  }
+  if (state.lineup && state.lineup.starters.length) {
+    const L = state.lineup;
+    for (const id of [...L.starters, L.sixth].filter(Boolean)) {
+      const v = by[id];
+      const inj = v && v.player && v.player.injury;
+      const next = v && v.games.find(g => !g.final && !g.live);
+      if (inj && (inj.status === "Out" || inj.status === "Suspension") && next)
+        warnings.push(`${v.name} è fuori (${inj.status === "Out" ? "infortunato" : "squalificato"}) ma la sua squadra gioca nel T${next.t || "?"}: prende 0. Sostituiscilo prima di quel turno.`);
+    }
   }
   if (anyPlayed) warnings.push("Giornata in corso: i vincoli Dunkest (chi ha già giocato non può entrare) sono applicati alla tua formazione attuale.");
   for (const w of warnings) h += `<div class="warn">${esc(w)}</div>`;
@@ -272,6 +317,10 @@ function lineupEditor(by) {
 }
 
 function bindForm(best) {
+  document.querySelectorAll("[data-gnav]").forEach(b => b.onclick = () => {
+    const G = giornate(), k = G.indexOf(viewedGiornata()) + Number(b.dataset.gnav);
+    if (G[k]) { gView = G[k].n; render(); window.scrollTo(0, 0); }
+  });
   document.querySelectorAll("[data-turn]").forEach(b => b.onclick = () => {
     const d = b.dataset.turn;
     state.turns = state.turns.includes(d) ? state.turns.filter(x => x !== d) : [...state.turns, d].sort();

@@ -12,37 +12,57 @@ export function reserveRoles(formation, roles = LINEUP_ROLES) {
 }
 
 /**
- * Valore atteso di ogni giocatore della rosa nella giornata.
- * data: data.json; roster: [{pid, role}]; turns: ["YYYY-MM-DD", ...]; settings: impostazioni lega.
- * Restituisce [{pid, role, name, team, value, played, resting, games:[...] }]
+ * Partite della giornata che contano per una squadra.
+ * giornata: {rounds:[{t, date, games:[{id, counts:[squadre]}]}]} (da data.json, come la fa Dunkest):
+ * ogni squadra conta una sola volta, con la sua prima partita della giornata.
+ * turns (vecchio formato): ["YYYY-MM-DD", ...], tutte le partite in quelle date.
  */
-export function giornataValues(data, roster, turns, settings) {
+function teamGames(data, team, giornata) {
   const games = data.games || [];
+  if (Array.isArray(giornata))
+    return giornata.flatMap((date, i) => games.filter(g => g.date === date && (g.home === team || g.away === team)).map(g => ({ g, t: i + 1 })));
+  const byId = Object.fromEntries(games.map(g => [g.id, g]));
+  const out = [];
+  for (const r of giornata.rounds || [])
+    for (const x of r.games)
+      if (x.counts.includes(team) && byId[x.id]) out.push({ g: byId[x.id], t: r.t });
+  return out;
+}
+
+/**
+ * Valore atteso di ogni giocatore della rosa nella giornata.
+ * data: data.json; roster: [{pid, role}]; giornata: oggetto giornata di data.json (o elenco di date);
+ * settings: impostazioni lega.
+ * Restituisce [{pid, role, name, team, value, played, resting, games:[...] }]
+ * resting = la sua squadra non gioca in nessun turno della giornata: solo allora Dunkest dà la media
+ * (anche a un infortunato). Se la squadra gioca e lui è fuori, prende 0.
+ */
+export function giornataValues(data, roster, giornata, settings) {
+  const known = Array.isArray(giornata) || giornata.complete !== false; // calendario completo
   return roster.map(({ pid, role }) => {
     const p = data.players[pid];
     if (!p) return { pid, role, name: "?", team: "?", value: 0, played: false, resting: false, games: [], missing: true };
     const proj = data.projections[pid] || [];
     const out = { pid, role, name: p.name, team: p.team, value: 0, played: false, resting: false, games: [], player: p };
-    for (const date of turns) {
-      for (const g of games.filter(g => g.date === date && (g.home === p.team || g.away === p.team))) {
-        const opp = g.home === p.team ? g.away : g.home;
-        if (g.status === "STATUS_FINAL") {
-          const l = (p.log || []).find(x => x.gid === g.id);
-          const fpt = l && !l.dnp ? l.fpt : 0;
-          out.games.push({ date, opp, gid: g.id, final: true, fpt, dnp: !l || l.dnp });
-          out.value += fpt;
-          out.played = true;
-        } else {
-          const pr = proj.find(x => x.gid === g.id);
-          const exp = pr ? pr.exp : 0;
-          out.games.push({ date, opp, gid: g.id, final: false, exp, proj: pr,
-                           live: g.status !== "STATUS_SCHEDULED" });
-          out.value += exp;
-          if (g.status !== "STATUS_SCHEDULED") out.played = true; // partita iniziata: non più spostabile
-        }
+    for (const { g, t } of teamGames(data, p.team, giornata)) {
+      const date = g.date;
+      const opp = g.home === p.team ? g.away : g.home;
+      if (g.status === "STATUS_FINAL") {
+        const l = (p.log || []).find(x => x.gid === g.id);
+        const fpt = l && !l.dnp ? l.fpt : 0;
+        out.games.push({ date, t, opp, gid: g.id, final: true, fpt, dnp: !l || l.dnp });
+        out.value += fpt;
+        out.played = true;
+      } else {
+        const pr = proj.find(x => x.gid === g.id);
+        const exp = pr ? pr.exp : 0;
+        out.games.push({ date, t, opp, gid: g.id, final: false, exp, proj: pr,
+                         live: g.status !== "STATUS_SCHEDULED" });
+        out.value += exp;
+        if (g.status !== "STATUS_SCHEDULED") out.played = true; // partita iniziata: non più spostabile
       }
     }
-    if (out.games.length === 0) {
+    if (out.games.length === 0 && known) {
       out.resting = true;
       out.value = settings.restAverage ? (p.avg || 0) : 0;
     }

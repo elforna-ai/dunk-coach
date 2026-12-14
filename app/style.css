@@ -251,3 +251,10 @@ body.locked { overflow: hidden; }
   .sp-rim, .sp-seam { stroke-dashoffset: 0; stroke: var(--ball-ink); }
   .sp-fill, .sp-word { opacity: 1; transform: none; }
 }
+
+/* giornata automatica: turni non toccabili, frecce per le altre giornate */
+span.chip { display: inline-flex; align-items: center; }
+.gnav { display: flex; align-items: center; gap: 8px; margin: 22px 0 10px; }
+.gnav h2 { margin: 0; flex: 1; justify-content: center; }
+.gnav .ghost { color: var(--chalk); font-size: 24px; line-height: 1; }
+.gnav .ghost:disabled { opacity: .3; }

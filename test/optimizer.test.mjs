@@ -83,3 +83,52 @@ test("con 1-3-1 le riserve sono 3 guardie, 1 ala e 1 centro", () => {
   assert.deepEqual(reserveRoles("1-3-1"), { G: 3, A: 1, C: 1 });
   assert.deepEqual(reserveRoles("1-2-2"), { G: 3, A: 2, C: 0 });
 });
+
+// ---- giornata calcolata come Dunkest: ogni squadra conta con la sua prima partita, riposo solo se non gioca mai
+import { giornataValues } from "../app/optimizer.js";
+
+const D = {
+  games: [
+    { id: "1", date: "2026-12-14", status: "STATUS_SCHEDULED", home: "CHA", away: "TOR" },
+    { id: "2", date: "2026-12-16", status: "STATUS_SCHEDULED", home: "DET", away: "BKN" },
+    { id: "3", date: "2026-12-16", status: "STATUS_SCHEDULED", home: "CHA", away: "LAC" },
+  ],
+  players: {
+    det: { name: "Det Out", team: "DET", avg: 35, injury: { status: "Out" } },
+    cha: { name: "Cha", team: "CHA", avg: 30 },
+    lac: { name: "Lac", team: "LAC", avg: 20 },
+    dal: { name: "Dal", team: "DAL", avg: 33 },
+  },
+  projections: {
+    det: [{ gid: "2", exp: 0 }], cha: [{ gid: "1", exp: 28 }, { gid: "3", exp: 27 }], lac: [{ gid: "3", exp: 22 }],
+  },
+};
+const GIO = { n: 21, complete: true, rounds: [
+  { t: 1, date: "2026-12-14", games: [{ id: "1", counts: ["TOR", "CHA"] }] },
+  { t: 2, date: "2026-12-16", games: [{ id: "2", counts: ["BKN", "DET"] }, { id: "3", counts: ["LAC"] }] },
+] };
+const R = [{ pid: "det", role: "G" }, { pid: "cha", role: "C" }, { pid: "lac", role: "A" }, { pid: "dal", role: "A" }];
+
+test("un infortunato la cui squadra gioca prende 0, non la media", () => {
+  const v = giornataValues(D, R, GIO, S).find(x => x.pid === "det");
+  assert.equal(v.resting, false);
+  assert.equal(v.value, 0);
+  assert.equal(v.games[0].t, 2);
+});
+
+test("una squadra che gioca due volte conta solo la prima partita", () => {
+  const v = giornataValues(D, R, GIO, S).find(x => x.pid === "cha");
+  assert.equal(v.games.length, 1);
+  assert.equal(v.value, 28);
+  const l = giornataValues(D, R, GIO, S).find(x => x.pid === "lac");
+  assert.equal(l.value, 22);
+});
+
+test("a riposo (con la media) solo chi non gioca in nessun turno", () => {
+  const v = giornataValues(D, R, GIO, S).find(x => x.pid === "dal");
+  assert.equal(v.resting, true);
+  assert.equal(v.value, 33);
+  const inc = giornataValues(D, R, { ...GIO, complete: false }, S).find(x => x.pid === "dal");
+  assert.equal(inc.resting, false);
+  assert.equal(inc.value, 0);
+});
