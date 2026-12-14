@@ -261,3 +261,11 @@ body.locked { overflow: hidden; }
 .chip.static { cursor: default; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 6px; }
 .hint b { color: var(--chalk); font-weight: 600; }
 .chip.static b { margin-right: 0; }
+
+/* ---------- piano dei cambi tra i turni */
+.plan h3 { margin: 0 0 8px; font: 600 20px var(--cond); }
+.plan .pl-turn { margin-top: 6px; font: 600 13px var(--cond); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.plan ul { margin: 4px 0 0; padding-left: 18px; }
+.plan li { margin: 4px 0; font-size: 15px; }
+.plan li b { font-weight: 600; }
+.plan p { margin: 6px 0 0; }

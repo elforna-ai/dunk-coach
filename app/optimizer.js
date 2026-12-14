@@ -150,3 +150,31 @@ export function scoreLineup(vals, settings, lineup) {
   t += (lineup.bench || []).reduce((s, id) => s + settings.benchMult * val(id), 0);
   return Math.round(t * 10) / 10;
 }
+
+/**
+ * Piano tra un turno e l'altro (le sostituzioni su Dunkest sono solo manuali).
+ * - Titolare di un turno presto con un panchinaro dello stesso ruolo che gioca dopo:
+ *   se il titolare fa meno del previsto per il panchinaro, conviene scambiarli
+ *   (il titolare scende in panchina al 50%, il panchinaro entra al 100%).
+ * - Capitano: se gioca prima di un altro titolare, lo si può spostare su quello
+ *   quando il capitano fa meno di quanto ci si aspetta dall'altro.
+ * turns: date dei turni in ordine. Restituisce {moves:[{turn,out,in,below}], captain:{turn,from,to,below}|null}
+ */
+export function turnPlan(best, turns) {
+  const turnOf = v => { const g = v.games && v.games.find(x => !x.extra); return g ? turns.indexOf(g.date) : -1; };
+  const free = v => v && !v.resting && !v.played && turnOf(v) >= 0;
+  const moves = [], used = new Set();
+  for (const s of [...best.starters].filter(free).sort((a, b) => turnOf(a) - turnOf(b))) {
+    const sub = best.bench
+      .filter(b => free(b) && b.role === s.role && b.value > 0 && turnOf(b) > turnOf(s) && !used.has(b.pid))
+      .sort((a, b) => b.value - a.value)[0];
+    if (sub) { used.add(sub.pid); moves.push({ turn: turnOf(s), out: s, in: sub, below: Math.round(sub.value) }); }
+  }
+  let captain = null;
+  const cap = best.captain;
+  if (free(cap)) {
+    const to = best.starters.filter(v => v !== cap && free(v) && turnOf(v) > turnOf(cap)).sort((a, b) => b.value - a.value)[0];
+    if (to) captain = { turn: turnOf(cap), from: cap, to, below: Math.round(to.value) };
+  }
+  return { moves, captain };
+}

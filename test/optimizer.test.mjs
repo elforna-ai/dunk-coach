@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { giornataValues, optimize, scoreLineup, reserveRoles } from "../app/optimizer.js";
+import { giornataValues, optimize, scoreLineup, reserveRoles, turnPlan } from "../app/optimizer.js";
 
 const S = { captainMult: 2, sixthMult: 1, benchMult: 0.5, benchSize: 4, restAverage: true,
             formations: ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"] };
@@ -100,4 +100,19 @@ test("doppia partita nella giornata: conta solo la prima", () => {
   assert.equal(a.resting, false);
   assert.equal(b.resting, true);   // DET non gioca nella giornata: media
   assert.equal(b.value, 40);
+});
+
+test("piano tra i turni: cambio con chi gioca dopo e capitano di riserva", () => {
+  const T = ["d1", "d2"];
+  const V = (pid, role, value, d) => ({ pid, role, value, name: pid, played: false, resting: false, games: [{ date: d }] });
+  const best = {
+    starters: [V("g1", "G", 30, "d1"), V("a1", "A", 40, "d1"), V("a2", "A", 25, "d2"), V("c1", "C", 28, "d2"), V("c2", "C", 20, "d1")],
+    bench: [V("g2", "G", 22, "d1"), V("c3", "C", 24, "d2"), V("a3", "A", 18, "d2")],
+    tribune: [], sixth: null,
+  };
+  best.captain = best.starters[1];
+  const p = turnPlan(best, T);
+  assert.deepEqual(p.moves.map(m => [m.out.pid, m.in.pid, m.below]), [["a1", "a3", 18], ["c2", "c3", 24]]);
+  assert.equal(p.captain.to.pid, "c1");
+  assert.equal(p.captain.below, 28);
 });

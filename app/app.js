@@ -1,4 +1,4 @@
-import { giornataValues, optimize, scoreLineup, reserveRoles, LINEUP_ROLES, ROLE_LABEL } from "./optimizer.js";
+import { giornataValues, optimize, scoreLineup, reserveRoles, turnPlan, LINEUP_ROLES, ROLE_LABEL } from "./optimizer.js";
 
 // ------------------------------------------------------------------ stato
 const LS = "dunkcoach.v1";
@@ -291,6 +291,21 @@ function viewForm() {
         : `<button class="btn" id="copyBest">Ho schierato questa formazione</button>
            <div class="hint" style="text-align:center;margin-top:8px">Serve a giornata in corso: chi ha già giocato resta al suo posto.</div>`}
     </div>`;
+
+  // piano tra i turni: su Dunkest i cambi sono solo manuali, quindi li prepariamo prima
+  if (state.turns.length > 1) {
+    const plan = turnPlan(best, state.turns);
+    const lines = [];
+    if (plan.captain) lines.push(`Se <b>${esc(label(plan.captain.from.name))}</b> fa meno di ${plan.captain.below}, sposta il ×2 su <b>${esc(label(plan.captain.to.name))}</b> (gioca nel T${plan.captain.to.games.find(g => !g.extra) ? state.turns.indexOf(plan.captain.to.games.find(g => !g.extra).date) + 1 : ""}).`);
+    for (const m of plan.moves)
+      lines.push(`Se <b>${esc(label(m.out.name))}</b> fa meno di ${m.below}, mettilo in panchina e fai entrare <b>${esc(label(m.in.name))}</b>.`);
+    const byTurn = {};
+    if (plan.captain) (byTurn[plan.captain.turn] ||= []).push(lines[0]);
+    plan.moves.forEach((m, j) => (byTurn[m.turn] ||= []).push(lines[j + (plan.captain ? 1 : 0)]));
+    const body = Object.keys(byTurn).sort().map(t => `<div class="pl-turn">Dopo il T${+t + 1}</div><ul>${byTurn[t].map(l => `<li>${l}</li>`).join("")}</ul>`).join("");
+    h += `<div class="card pad plan"><h3>Cambi tra i turni</h3>${body || `<p>Nessun cambio da preparare: le riserve giocano nello stesso turno dei titolari o prima.</p>`}
+      <p class="hint">Le soglie sono i punti previsti per chi entra: è una stima. Se non tocchi niente va bene lo stesso.</p></div>`;
+  }
 
   const item = (v, extra = "") => `<div class="it" data-pid="${v.pid}">${avatar(v.pid, v.name, v.role)}
       <div class="grow"><div class="nm2">${esc(v.name)} ${injTag(v.player)}${v.played ? '<span class="tag done">giocato</span>' : ""}</div>
