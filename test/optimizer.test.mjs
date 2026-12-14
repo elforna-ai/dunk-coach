@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { optimize, scoreLineup, reserveRoles } from "../app/optimizer.js";
+import { giornataValues, optimize, scoreLineup, reserveRoles } from "../app/optimizer.js";
 
 const S = { captainMult: 2, sixthMult: 1, benchMult: 0.5, benchSize: 4, restAverage: true,
             formations: ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"] };
@@ -82,4 +82,22 @@ test("i 10 schierati sono sempre 4 guardie, 4 ali e 2 centri", () => {
 test("con 1-3-1 le riserve sono 3 guardie, 1 ala e 1 centro", () => {
   assert.deepEqual(reserveRoles("1-3-1"), { G: 3, A: 1, C: 1 });
   assert.deepEqual(reserveRoles("1-2-2"), { G: 3, A: 2, C: 0 });
+});
+
+test("doppia partita nella giornata: conta solo la prima", () => {
+  const data = {
+    games: [
+      { id: "g1", date: "2026-12-14", status: "STATUS_SCHEDULED", home: "CHA", away: "TOR" },
+      { id: "g2", date: "2026-12-16", status: "STATUS_SCHEDULED", home: "CHA", away: "LAC" },
+    ],
+    players: { p1: { name: "Uno", team: "CHA", avg: 30 }, p2: { name: "Due", team: "DET", avg: 40 } },
+    projections: { p1: [{ gid: "g1", exp: 25 }, { gid: "g2", exp: 27 }] },
+  };
+  const [a, b] = giornataValues(data, [{ pid: "p1", role: "G" }, { pid: "p2", role: "G" }],
+    ["2026-12-16", "2026-12-14"], { restAverage: true });
+  assert.equal(a.value, 25);
+  assert.equal(a.games.filter(g => g.extra).length, 1);
+  assert.equal(a.resting, false);
+  assert.equal(b.resting, true);   // DET non gioca nella giornata: media
+  assert.equal(b.value, 40);
 });

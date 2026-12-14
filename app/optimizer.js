@@ -23,9 +23,11 @@ export function giornataValues(data, roster, turns, settings) {
     if (!p) return { pid, role, name: "?", team: "?", value: 0, played: false, resting: false, games: [], missing: true };
     const proj = data.projections[pid] || [];
     const out = { pid, role, name: p.name, team: p.team, value: 0, played: false, resting: false, games: [], player: p };
-    for (const date of turns) {
+    for (const date of [...turns].sort()) {
       for (const g of games.filter(g => g.date === date && (g.home === p.team || g.away === p.team))) {
         const opp = g.home === p.team ? g.away : g.home;
+        // se la squadra gioca due volte nella giornata, per Dunkest conta solo la prima (in grigio nell'app)
+        if (out.games.some(x => !x.extra)) { out.games.push({ date, opp, gid: g.id, extra: true, final: g.status === "STATUS_FINAL" }); continue; }
         if (g.status === "STATUS_FINAL") {
           const l = (p.log || []).find(x => x.gid === g.id);
           const fpt = l && !l.dnp ? l.fpt : 0;
@@ -42,7 +44,7 @@ export function giornataValues(data, roster, turns, settings) {
         }
       }
     }
-    if (out.games.length === 0) {
+    if (!out.games.some(x => !x.extra)) {
       out.resting = true;
       out.value = settings.restAverage ? (p.avg || 0) : 0;
     }

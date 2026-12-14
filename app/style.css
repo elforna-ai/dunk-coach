@@ -251,3 +251,13 @@ body.locked { overflow: hidden; }
   .sp-rim, .sp-seam { stroke-dashoffset: 0; stroke: var(--ball-ink); }
   .sp-fill, .sp-word { opacity: 1; transform: none; }
 }
+
+/* ---------- giornata automatica: turni fissi e frecce per guardare avanti */
+.weekhead { display: flex; align-items: center; gap: 8px; }
+.weekhead h2 { flex: 1; }
+.weekhead .chip.icon { width: 44px; padding: 0; font: 600 22px/1 var(--cond); }
+.weekhead .chip.icon:disabled { opacity: .3; }
+.turns { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip.static { cursor: default; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 6px; }
+.hint b { color: var(--chalk); font-weight: 600; }
+.chip.static b { margin-right: 0; }

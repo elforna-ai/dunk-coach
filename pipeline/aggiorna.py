@@ -39,6 +39,7 @@ CURRENT = "2026-27"
 TEAM_FIX = {"NY": "NYK", "GS": "GSW", "SA": "SAS", "NO": "NOP", "UTAH": "UTA", "WSH": "WAS"}
 
 from modello import AVAIL, DEFAULT, Model, OldSeason, prev_day  # noqa: E402
+from calendario import build_calendar  # noqa: E402
 
 
 # ---------------------------------------------------------------- utilità
@@ -108,6 +109,7 @@ def scoreboard(start, end, today):
                     "away": team(teams["away"]["team"]["abbreviation"]),
                     "homeScore": to_int(teams["home"].get("score")),
                     "awayScore": to_int(teams["away"].get("score")),
+                    "note": ((c.get("notes") or [{}])[0].get("headline") or ""),
                 })
             closed = d < today - dt.timedelta(days=1) and all(
                 e["status"] in ("STATUS_FINAL", "STATUS_POSTPONED", "STATUS_CANCELED") for e in day)
@@ -361,6 +363,17 @@ def main():
     print(f"Infortuni: {len(injuries)} giocatori in lista")
     params, check = load_params()
     data = build(cur_events, cur_games, old_games, injuries, today, params, check)
+    # giornate e turni Dunkest: se il sito non risponde tengo quelli dell'ultimo aggiornamento
+    try:
+        data["calendar"] = build_calendar(cur_events, today)
+        print("Calendario Dunkest: " + ", ".join(f"G{w['week']} " + "/".join(d[5:] for d in w["turns"]) for w in data["calendar"]))
+    except Exception as e:  # noqa: BLE001
+        print(f"Calendario Dunkest non disponibile ({e}): tengo il precedente")
+        try:
+            with open(OUT, encoding="utf-8") as f:
+                data["calendar"] = json.load(f).get("calendar", [])
+        except Exception:  # noqa: BLE001
+            data["calendar"] = []
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))

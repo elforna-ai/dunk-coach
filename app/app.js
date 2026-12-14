@@ -49,6 +49,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const norm = s => String(s).normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const usToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 const addDays = (d, n) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const fmtDay = d => new Date(d + "T12:00:00Z").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", timeZone: "UTC" });
 const fmtDate = d => new Date(d + "T12:00:00Z").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const pct = f => { const v = Math.round((f - 1) * 100); return v === 0 ? "0%" : (v > 0 ? "+" : "") + v + "%"; };
 const cls = f => (f > 1.005 ? "pos" : f < 0.995 ? "neg" : "");
@@ -117,7 +118,25 @@ function gameDates() {
   return [...new Set((data.games || []).map(g => g.date))].filter(d => d >= addDays(t, -3) && d <= addDays(t, 12)).sort();
 }
 
+// giornate e turni arrivano già pronti in data.calendar (vedi pipeline/calendario.py)
+const calendar = () => (data && data.calendar) || [];
+function currentWeekIdx(cal) {
+  const t = usToday();
+  const i = cal.findIndex(w => w.turns[w.turns.length - 1] >= t);
+  return i < 0 ? cal.length - 1 : i;
+}
 function ensureTurns() {
+  const cal = calendar();
+  if (cal.length) {
+    const auto = currentWeekIdx(cal);
+    let i = state.weekSel != null ? cal.findIndex(w => w.week === state.weekSel) : -1;
+    if (i < auto) { i = auto; state.weekSel = null; } // una giornata passata torna a quella in corso
+    state.week = cal[i].week;
+    state.turns = cal[i].turns.slice();
+    save();
+    return { cal, i, auto };
+  }
+  // senza calendario Dunkest: le prime due date con partite, si cambiano a mano
   const dates = gameDates();
   const t = usToday();
   const valid = state.turns.filter(d => dates.includes(d));
@@ -125,6 +144,19 @@ function ensureTurns() {
     state.turns = dates.filter(d => d >= t).slice(0, 2);
   } else state.turns = valid;
   save();
+  return null;
+}
+
+// primo orario utile per schierare: l'inizio del primo turno non ancora cominciato, in ora italiana
+function nextDeadline(turns) {
+  const now = Date.now();
+  for (let k = 0; k < turns.length; k++) {
+    const gs = (data.games || []).filter(g => g.date === turns[k]);
+    if (!gs.length) continue;
+    const start = Math.min(...gs.map(g => Date.parse(g.utc)));
+    if (start > now) return { k, when: new Date(start).toLocaleString("it-IT", { timeZone: "Europe/Rome", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) };
+  }
+  return null;
 }
 
 // es. {G:3, A:1, C:1} → "3 guardie, 1 ala, 1 centro"
@@ -137,9 +169,9 @@ function injTag(p) {
   return s === "Out" || s === "Suspension" ? `<span class="tag out">${s === "Out" ? "out" : "squalificato"}</span>` : `<span class="tag dtd">${esc(s)}</span>`;
 }
 
-function matchText(v) {
+function matchText(v, short = false) {
   if (v.resting) return "riposo";
-  return v.games.map(g => (g.final ? `✓ ${g.opp} ${g.fpt}` : `${g.proj && g.proj.home ? "vs" : "@"} ${g.opp}`)).join(" · ");
+  return v.games.filter(g => !(short && g.extra)).map(g => (g.extra ? `${g.opp} non conta` : g.final ? `✓ ${g.opp} ${g.fpt}` : `${g.proj && g.proj.home ? "vs" : "@"} ${g.opp}`)).join(" · ");
 }
 
 // ------------------------------------------------------------------ viste
@@ -162,7 +194,7 @@ $("#view").addEventListener("click", onPick);
 $("#view").addEventListener("keydown", onPick);
 
 function viewForm() {
-  ensureTurns();
+  const cw = ensureTurns();
   const S = state.settings;
   const vals = giornataValues(data, state.roster, state.turns, S);
   const anyPlayed = vals.some(v => v.played);
@@ -171,12 +203,24 @@ function viewForm() {
   const by = Object.fromEntries(vals.map(v => [v.pid, v]));
   const current = state.lineup && state.lineup.starters.length ? scoreLineup(vals, S, state.lineup) : null;
 
-  let h = `<h2>Giornata <small>tocca i turni</small></h2><div class="chips">`;
-  for (const d of gameDates()) {
-    const i = state.turns.indexOf(d);
-    h += `<button class="chip ${i >= 0 ? "on" : ""}" data-turn="${d}">${i >= 0 ? `<b>T${i + 1}</b>` : ""}${fmtDate(d)}</button>`;
+  let h;
+  if (cw) {
+    const w = cw.cal[cw.i];
+    const dl = nextDeadline(w.turns);
+    h = `<div class="weekhead"><h2>Giornata ${w.week} <small>${cw.i === cw.auto ? "in corso" : "prossime"}</small></h2>
+      <button class="chip icon" data-wk="-1" aria-label="Giornata precedente" ${cw.i <= cw.auto ? "disabled" : ""}>‹</button>
+      <button class="chip icon" data-wk="1" aria-label="Giornata successiva" ${cw.i >= cw.cal.length - 1 ? "disabled" : ""}>›</button></div>
+      <div class="turns">${w.turns.map((d, k) => `<span class="chip on static"><b>T${k + 1}</b>${fmtDay(d)}</span>`).join("")}</div>`;
+    h += `<div class="hint">${dl ? `${dl.k === 0 ? "Schiera entro" : `Cambi per il T${dl.k + 1} entro`} <b>${esc(dl.when)}</b> (prima partita). ` : "Giornata conclusa. "}`
+      + `Date USA, si gioca la notte italiana. ${w.verified.every(Boolean) ? "" : "Turni ricavati dal calendario NBA: se non coincidono con Dunkest dimmelo. "}Dati aggiornati ${dataAge()}.</div>`;
+  } else {
+    h = `<h2>Giornata <small>tocca i turni</small></h2><div class="chips">`;
+    for (const d of gameDates()) {
+      const i = state.turns.indexOf(d);
+      h += `<button class="chip ${i >= 0 ? "on" : ""}" data-turn="${d}">${i >= 0 ? `<b>T${i + 1}</b>` : ""}${fmtDate(d)}</button>`;
+    }
+    h += `</div><div class="hint">Date USA: si gioca la notte italiana successiva. Dati aggiornati ${dataAge()}.</div>`;
   }
-  h += `</div><div class="hint">Date USA: si gioca la notte italiana successiva. Dati aggiornati ${dataAge()}.</div>`;
   if (state.loadError) h += `<div class="warn" style="margin-top:10px">Aggiornamento non riuscito: stai vedendo i dati di ${esc(fmtTime(dataTime()))}. <button class="link" id="retry">Riprova</button></div>`;
 
   if (state.seedMissing && state.seedMissing.length)
@@ -207,6 +251,13 @@ function viewForm() {
     if (ten.length === 10 && (n("G") !== LINEUP_ROLES.G || n("A") !== LINEUP_ROLES.A || n("C") !== LINEUP_ROLES.C))
       warnings.push(`La formazione salvata ha ${n("G")} guardie, ${n("A")} ali e ${n("C")} centri: su Dunkest i 10 schierati devono essere 4 guardie, 4 ali e 2 centri.`);
   }
+  if (state.lineup && state.lineup.starters.length) {
+    for (const id of [...state.lineup.starters, state.lineup.sixth].filter(Boolean)) {
+      const v = by[id], inj = v && v.player && v.player.injury;
+      if (v && inj && inj.status === "Out" && !v.resting && !v.played)
+        warnings.push(`${label(v.name)} è fuori per infortunio ma la sua squadra gioca: prende 0. Toglilo dalla formazione su Dunkest.`);
+    }
+  }
   if (anyPlayed) warnings.push("Giornata in corso: i vincoli Dunkest (chi ha già giocato non può entrare) sono applicati alla tua formazione attuale.");
   for (const w of warnings) h += `<div class="warn">${esc(w)}</div>`;
   if (restIn.length && S.restAverage)
@@ -215,7 +266,7 @@ function viewForm() {
   const card = v => { const isCap = best.captain && best.captain.pid === v.pid;
     return `<div class="pc ${isCap ? "cap" : ""}" data-pid="${v.pid}">${isCap ? `<div class="badge" aria-label="Capitano">×2</div>` : ""}
       <div class="mag"><span>${esc(initials(v.name))}</span><img src="${headshot(v.pid)}" alt="" onerror="this.remove()"></div>
-      <div class="nm">${esc(label(v.name))}</div><div class="vl">${v.value}</div><div class="mt">${v.role} · ${esc(matchText(v))}</div></div>`; };
+      <div class="nm">${esc(label(v.name))}</div><div class="vl">${v.value}</div><div class="mt">${v.role} · ${esc(matchText(v, true))}</div></div>`; };
   const line = r => best.starters.filter(v => v.role === r).map(card).join("");
   const sub = (v, tag) => `<div class="pc sub" data-pid="${v.pid}">${tag ? `<div class="sixtag">${tag}</div>` : ""}
       <div class="mag"><span>${esc(initials(v.name))}</span><img src="${headshot(v.pid)}" alt="" onerror="this.remove()"></div>
@@ -277,6 +328,10 @@ function bindForm(best) {
     state.turns = state.turns.includes(d) ? state.turns.filter(x => x !== d) : [...state.turns, d].sort();
     if (!state.turns.length) state.turns = [d];
     save(); render();
+  });
+  document.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => {
+    const cal = calendar(), i = cal.findIndex(w => w.week === state.week) + Number(b.dataset.wk);
+    if (cal[i]) { state.weekSel = cal[i].week; save(); render(); }
   });
   $("#retry") && ($("#retry").onclick = loadData);
   const cb = $("#copyBest");
