@@ -374,6 +374,13 @@ def main():
                 data["calendar"] = json.load(f).get("calendar", [])
         except Exception:  # noqa: BLE001
             data["calendar"] = []
+    # avvisi infortuni: l'app mostra il canale e confronta la rosa controllata con la tua
+    try:
+        with open(os.path.join(ROOT, "pipeline", "notifiche.json"), encoding="utf-8") as f:
+            nc = json.load(f)
+        data["notify"] = {"canale": nc.get("canale"), "rosa": [r["pid"] for r in nc.get("rosa") or []]}
+    except (OSError, ValueError):
+        pass
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))

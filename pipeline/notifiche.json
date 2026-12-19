@@ -1,3 +1,119 @@
 {
-  "canale": "dunkcoach-uggm72ix7xq6sz"
+ "canale": "dunkcoach-uggm72ix7xq6sz",
+ "rosa": [
+  {
+   "pid": "4433249",
+   "name": "Moussa Diabate",
+   "team": "CHA",
+   "role": "C"
+  },
+  {
+   "pid": "1966",
+   "name": "LeBron James",
+   "team": "PHI",
+   "role": "A"
+  },
+  {
+   "pid": "4566434",
+   "name": "Franz Wagner",
+   "team": "ORL",
+   "role": "A"
+  },
+  {
+   "pid": "4869342",
+   "name": "Dyson Daniels",
+   "team": "ATL",
+   "role": "G"
+  },
+  {
+   "pid": "4684740",
+   "name": "Amen Thompson",
+   "team": "HOU",
+   "role": "G"
+  },
+  {
+   "pid": "4684742",
+   "name": "Ausar Thompson",
+   "team": "DET",
+   "role": "A"
+  },
+  {
+   "pid": "4903027",
+   "name": "Cedric Coward",
+   "team": "MEM",
+   "role": "G"
+  },
+  {
+   "pid": "4431671",
+   "name": "Jaden McDaniels",
+   "team": "MIN",
+   "role": "A"
+  },
+  {
+   "pid": "3155942",
+   "name": "Domantas Sabonis",
+   "team": "SAC",
+   "role": "C"
+  },
+  {
+   "pid": "4278053",
+   "name": "Davion Mitchell",
+   "team": "MIA",
+   "role": "G"
+  },
+  {
+   "pid": "4432573",
+   "name": "Paolo Banchero",
+   "team": "ORL",
+   "role": "A"
+  },
+  {
+   "pid": "4594268",
+   "name": "Anthony Edwards",
+   "team": "MIN",
+   "role": "G"
+  },
+  {
+   "pid": "4432166",
+   "name": "Cade Cunningham",
+   "team": "DET",
+   "role": "G"
+  },
+  {
+   "pid": "5041939",
+   "name": "Cooper Flagg",
+   "team": "DAL",
+   "role": "A"
+  },
+  {
+   "pid": "5174983",
+   "name": "Aday Mara",
+   "team": "OKC",
+   "role": "C"
+  },
+  {
+   "pid": "5124612",
+   "name": "VJ Edgecombe",
+   "team": "PHI",
+   "role": "G"
+  },
+  {
+   "pid": "4017837",
+   "name": "Ivica Zubac",
+   "team": "IND",
+   "role": "C"
+  },
+  {
+   "pid": "4873138",
+   "name": "Ace Bailey",
+   "team": "UTA",
+   "role": "A"
+  },
+  {
+   "pid": "5160992",
+   "name": "Alex Sarr",
+   "team": "WAS",
+   "role": "C"
+  }
+ ]
 }

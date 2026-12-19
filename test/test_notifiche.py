@@ -55,6 +55,15 @@ class Avvisi(unittest.TestCase):
         self.assertEqual(len(msgs), 1)
         self.assertIn("In rosa", msgs[0]["message"])
 
+    def test_senza_formazione_un_avviso_per_cambio_di_stato(self):
+        cfg = {**CFG, "lineup": None}
+        inj = {"4": {"status": "Out", "comment": ""}}
+        _, sent = decide(cfg, inj, GAMES, {}, NOW)
+        # partita successiva, sempre Out: niente di nuovo
+        games2 = [{**GAMES[3], "id": "g5", "utc": "2026-12-21T02:00Z"}]
+        later = dt.datetime(2026, 12, 20, 12, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(decide(cfg, inj, games2, sent, later)[0], [])
+
     def test_promemoria_prima_della_partita(self):
         inj = {"2": {"status": "Day-To-Day", "comment": ""}}
         _, sent = decide(CFG, inj, GAMES, {}, NOW)

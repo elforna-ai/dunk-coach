@@ -51,19 +51,16 @@ prossime 36 ore, arriva una notifica sul telefono con l'app gratuita **ntfy**. A
 cambia, se esce dalla lista infortuni e, se è ancora in dubbio, circa un'ora prima della palla a due.
 Quando possibile propone il cambio (stesso ruolo, in panchina, che gioca e non è fuori).
 
-Attivazione (una volta sola):
+Configurazione: `pipeline/notifiche.json` contiene il canale ntfy e la rosa da controllare
+(`{"canale": "dunkcoach-...", "rosa": [{pid, name, team, role}], "formazione": {...}}`; la formazione è facoltativa).
+Il repository è pubblico, quindi il canale si vede; per nasconderlo si può usare il secret `NTFY_TOPIC`, che ha la precedenza.
+Sull'iPhone basta installare ntfy e iscriversi al canale (l'app lo mostra in Regole → Notifiche).
 
-1. Nell'app: **Regole → Notifiche → Attiva notifiche**. Viene creato un canale con un nome casuale.
-2. Installa ntfy sull'iPhone, tocca **+** e iscriviti a quel canale.
-3. Su GitHub scrivi il nome del canale in `pipeline/notifiche.json` (`{"canale": "dunkcoach-..."}`).
-   Il repository è pubblico, quindi il nome si vede: chi lo legge potrebbe vedere la rosa o mandare notifiche false.
-   Per tenerlo nascosto, usa invece il secret `NTFY_TOPIC` (Settings → Secrets and variables → Actions).
-4. Nell'app tocca **Manda una notifica di prova**.
-
-Come funziona: l'app pubblica rosa e formazione su `<canale>-rosa` quando cambiano (e ogni 6 ore quando la apri).
-Ogni 15 minuti, dalle 13 alle 5 italiane, GitHub legge l'ultima versione, controlla la lista infortuni ESPN e
-scrive sul canale. Se non hai segnato una formazione con "Ho schierato questa formazione" controlla tutta la rosa.
-GitHub può far partire i controlli programmati con qualche minuto di ritardo.
+ntfy.sh non accetta messaggi spediti da una pagina web, quindi l'app non può mandare la rosa da sola:
+in Regole → Notifiche avvisa se la tua rosa è diversa da quella controllata e la fa copiare per aggiornare il file.
+Senza formazione si controllano tutti i giocatori della rosa, con un solo avviso per ogni cambio di stato.
+Ogni 15 minuti, dalle 13 alle 5 italiane, GitHub controlla la lista infortuni ESPN (può partire con qualche minuto di ritardo).
+Messaggio di prova: `python pipeline/notifiche.py --messaggio "ciao"`.
 
 ## Provare l'app sul PC
 

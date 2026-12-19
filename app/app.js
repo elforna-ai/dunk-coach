@@ -2,7 +2,7 @@ import { giornataValues, optimize, scoreLineup, reserveRoles, turnPlan, LINEUP_R
 
 // ------------------------------------------------------------------ stato
 const LS = "dunkcoach.v1";
-const APP_VERSION = 16; // tienilo uguale al numero di CACHE in sw.js
+const APP_VERSION = 17; // tienilo uguale al numero di CACHE in sw.js
 const DEFAULT_SETTINGS = {
   captainMult: 2, sixthMult: 1, benchMult: 0.5, benchSize: 4, restAverage: true,
   formations: ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"], // Guardie-Ali-Centri
@@ -42,97 +42,44 @@ function loadState() {
   } catch (e) { /* stato nuovo */ }
   return { settings: { ...DEFAULT_SETTINGS }, roster: null, turns: [], lineup: null, tab: "form", playersDate: null, roleFilter: "" };
 }
-const save = () => { localStorage.setItem(LS, JSON.stringify(state)); syncNotify(); };
+const save = () => localStorage.setItem(LS, JSON.stringify(state));
 
 // ------------------------------------------------------------------ notifiche (ntfy)
-// L'app pubblica rosa e formazione schierata sul canale "<canale>-rosa"; ogni 15 minuti
-// GitHub (pipeline/notifiche.py) le legge, controlla gli infortuni e scrive sul canale "<canale>".
-const NTFY = "https://ntfy.sh";
-const REPO_SECRETS = "https://github.com/elforna-ai/dunk-coach/settings/secrets/actions/new";
+// Gli avvisi li manda GitHub ogni 15 minuti (pipeline/notifiche.py) leggendo canale e rosa da
+// pipeline/notifiche.json; data.json riporta quella rosa così l'app può dire se è diversa dalla tua.
+// (ntfy.sh non accetta messaggi spediti da una pagina web: la rosa non si può inviare da qui.)
 const NTFY_APP = "https://apps.apple.com/app/ntfy/id1625396347";
-function notifyConfig() {
-  if (!state.roster || !data) return null;
-  const roster = state.roster.map(({ pid, role }) => {
-    const p = data.players[pid] || {};
-    return { pid, role, name: p.name || pid, team: p.team || "" };
-  });
-  const L = state.lineup;
-  const lineup = L && L.starters.length ? { starters: L.starters, sixth: L.sixth, bench: L.bench, captain: L.captain } : null;
-  return { v: 1, roster, lineup };
-}
-let notifyTimer = null;
-function syncNotify(force = false) {
-  const n = state.notify;
-  if (!n || !n.topic) return;
-  const cfg = notifyConfig();
-  if (!cfg) return;
-  const sig = JSON.stringify(cfg);
-  // si rimanda se è cambiato qualcosa, o dopo 6 ore (ntfy tiene i messaggi 12 ore)
-  if (!force && sig === n.sig && Date.now() - (n.sentAt || 0) < 6 * 3600e3) return;
-  clearTimeout(notifyTimer);
-  notifyTimer = setTimeout(async () => {
-    try {
-      const r = await fetch(`${NTFY}/${encodeURIComponent(n.topic)}-rosa`, { method: "POST", body: JSON.stringify({ ...cfg, t: Date.now() }) });
-      if (!r.ok) throw new Error(r.status);
-      n.sig = sig; n.sentAt = Date.now(); n.error = null;
-    } catch (e) { n.error = String(e.message || e); }
-    localStorage.setItem(LS, JSON.stringify(state));
-    if (state.tab === "settings" && $("#notifyStatus")) $("#notifyStatus").innerHTML = notifyStatus();
-  }, force ? 0 : 1500);
-}
-function notifyStatus() {
-  const n = state.notify || {};
-  if (n.error) return `<span class="neg">Invio non riuscito (${esc(n.error)}): riprova con la rete.</span>`;
-  if (!n.sentAt) return "Rosa non ancora inviata.";
-  const L = state.lineup, who = L && L.starters.length ? "formazione schierata (10 giocatori)" : "tutta la rosa (nessuna formazione segnata)";
-  return `Controllo su: ${who}. Inviata ${esc(fmtTime(new Date(n.sentAt)))}.`;
-}
-function randomTopic() {
-  const a = "abcdefghijkmnpqrstuvwxyz23456789", b = crypto.getRandomValues(new Uint8Array(14));
-  return "dunkcoach-" + [...b].map(x => a[x % a.length]).join("");
-}
 function notifyCard() {
-  const n = state.notify || {};
-  if (!n.topic) return `<h2>Notifiche <small>infortuni sul telefono</small></h2><div class="card">
-      <p class="small">Ti avvisa se un giocatore della formazione schierata finisce Out o Day-To-Day prima della sua partita,
-      e di nuovo un'ora prima della palla a due se è ancora in dubbio. Funziona anche ad app chiusa.</p>
-      <button class="btn" id="notifyOn">Attiva notifiche</button></div>`;
-  const copy = (id, label) => `<button class="btn small sec" data-copy="${id}">${label}</button>`;
+  const n = data.notify;
+  if (!n || !n.canale) return `<h2>Notifiche <small>infortuni sul telefono</small></h2><div class="card small muted">Non ancora configurate.</div>`;
+  const mine = state.roster.map(r => r.pid), theirs = n.rosa || [];
+  const name = pid => (data.players[pid] ? shortName(data.players[pid].name) : pid);
+  const added = mine.filter(p => !theirs.includes(p)), removed = theirs.filter(p => !mine.includes(p));
+  const diff = added.length || removed.length;
   return `<h2>Notifiche <small>infortuni sul telefono</small></h2><div class="card small">
+      <p>Ogni 15 minuti, dalle 13 alle 5, controllo la lista infortuni: se un tuo giocatore diventa Out o Day-To-Day
+      e la sua squadra gioca a breve ti arriva un avviso, e un altro un'ora prima della partita se è ancora in dubbio.</p>
       <ol class="steps">
         <li>Installa l'app gratuita <a href="${NTFY_APP}" target="_blank" rel="noopener">ntfy</a>.</li>
-        <li>In ntfy tocca <b>+</b> e iscriviti al canale<div class="code">${esc(n.topic)} ${copy("topic", "Copia")}</div></li>
-        <li>Una volta sola: il nome del canale va scritto su GitHub nel file <b>pipeline/notifiche.json</b>
-          (o nel <a href="${REPO_SECRETS}" target="_blank" rel="noopener">secret</a> <b>NTFY_TOPIC</b>).</li>
+        <li>In ntfy tocca <b>+</b> e iscriviti al canale<div class="code">${esc(n.canale)} <button class="btn small sec" id="copyTopic">Copia</button></div></li>
       </ol>
-      <div class="kv"><span>Stato</span><span id="notifyStatus">${notifyStatus()}</span></div>
-      <p class="muted">Rosa e formazione si inviano da sole quando le cambi: segna sempre la formazione con "Ho schierato questa formazione".
-      Il nome del canale è la tua chiave: non condividerlo.</p>
-      <button class="btn sec" id="notifyTest">Manda una notifica di prova</button>
-      <button class="btn sec" id="notifyOff" style="margin-top:8px">Disattiva</button></div>`;
+      ${diff ? `<div class="warn">La rosa controllata non è quella attuale${added.length ? `: mancano ${esc(added.map(name).join(", "))}` : ""}${removed.length ? `${added.length ? ";" : ":"} c'è ancora ${esc(removed.map(name).join(", "))}` : ""}.
+        Copia la rosa e incollala a Claude, che la aggiorna su GitHub.</div>
+        <button class="btn sec" id="copyRoster">Copia la rosa</button>`
+      : `<div class="kv"><span>Rosa controllata</span><span class="pos">uguale alla tua (${theirs.length})</span></div>`}</div>`;
+}
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); btn.textContent = "Copiato"; }
+  catch (e) { prompt("Copia:", text); }
 }
 function bindNotify() {
-  const on = $("#notifyOn");
-  if (on) on.onclick = () => { state.notify = { topic: randomTopic() }; save(); render(); };
-  document.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => {
-    try { await navigator.clipboard.writeText(state.notify.topic); b.textContent = "Copiato"; }
-    catch (e) { prompt("Copia il nome del canale:", state.notify.topic); }
-  });
-  const t = $("#notifyTest");
-  if (t) t.onclick = async () => {
-    t.disabled = true;
-    try {
-      const r = await fetch(NTFY, { method: "POST", body: JSON.stringify({ topic: state.notify.topic, title: "Dunk Coach",
-        message: "Notifiche attive: ti scrivo qui se un tuo giocatore è in dubbio prima della partita.", tags: ["basketball"] }) });
-      t.textContent = r.ok ? "Inviata: controlla ntfy" : `Errore ${r.status}`;
-    } catch (e) { t.textContent = "Invio non riuscito: controlla la rete"; }
-    syncNotify(true);
-  };
-  const off = $("#notifyOff");
-  if (off) off.onclick = () => {
-    if (!confirm("Disattivare le notifiche? Ricordati di togliere il canale anche da GitHub (pipeline/notifiche.json).")) return;
-    state.notify = null; save(); render();
-  };
+  const t = $("#copyTopic");
+  if (t) t.onclick = () => copyText(data.notify.canale, t);
+  const r = $("#copyRoster");
+  if (r) r.onclick = () => copyText(JSON.stringify({ rosa: state.roster.map(({ pid, role }) => {
+    const p = data.players[pid] || {};
+    return { pid, name: p.name || pid, team: p.team || "", role };
+  }) }), r);
 }
 
 // ------------------------------------------------------------------ utilità
@@ -770,7 +717,6 @@ async function loadData() {
   } finally { $("#refresh").classList.remove("busy"); hideSplash(); }
   if (!state.roster) seedRoster();
   if (!state.taken) seedTaken();
-  syncNotify();
   render();
 }
 

@@ -5,9 +5,9 @@ Controlla la lista infortuni ESPN e, se un giocatore della tua formazione schier
 (o della rosa, se non ne hai segnata una) è Out / Day-To-Day e la sua squadra gioca
 nelle prossime ore, ti manda una notifica con l'app ntfy.
 
-Da dove sa chi hai in rosa: l'app, quando cambi rosa o formazione, pubblica un messaggio
-sul canale ntfy "<canale>-rosa". Qui si legge l'ultimo e si tiene una copia
-(nella cache di GitHub Actions, insieme agli avvisi già mandati, per non ripeterli).
+Canale e rosa da controllare sono in pipeline/notifiche.json (l'app avvisa se la tua rosa è cambiata
+e ti fa copiare quella nuova). Gli avvisi già mandati si tengono nella cache di GitHub Actions, per non ripeterli.
+ntfy.sh non accetta messaggi mandati da una pagina web, quindi l'app non può spedire la rosa da sola.
 
 Uso:
     NTFY_TOPIC=dunkcoach-xxxx python pipeline/notifiche.py            # controlla e manda
@@ -65,26 +65,6 @@ def fetch_games(now):
             games[ev["id"]] = {"id": ev["id"], "utc": ev["date"], "home": teams["home"], "away": teams["away"],
                                "started": c["status"]["type"]["state"] != "pre"}
     return list(games.values())
-
-
-def ntfy_poll_config(topic):
-    """L'ultima rosa che l'app ha pubblicato su <canale>-rosa (ntfy la tiene 12 ore)."""
-    req = urllib.request.Request(f"{NTFY}/{topic}-rosa/json?poll=1&since=all",
-                                 headers={"User-Agent": "dunk-coach"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        lines = r.read().decode("utf-8").splitlines()
-    best = None
-    for line in lines:
-        try:
-            m = json.loads(line)
-            if m.get("event") != "message":
-                continue
-            cfg = json.loads(m.get("message") or "")
-        except (ValueError, TypeError):
-            continue
-        if isinstance(cfg, dict) and cfg.get("roster") and (best is None or cfg.get("t", 0) >= best.get("t", 0)):
-            best = cfg
-    return best
 
 
 def ntfy_send(topic, msg):
@@ -174,8 +154,12 @@ def decide(cfg, injuries, games, sent, now):
         here = pos.get(pid, "T")
         name = r["name"].split(" ", 1)[-1]
         inj = injuries.get(pid)
-        key = f"{pid}:{g['id']}"
+        # con la formazione si avvisa per ogni partita; con la sola rosa una volta per cambio di stato
+        # (così chi è fuori da settimane non ti scrive prima di ogni partita)
+        key = f"{pid}:{g['id']}" if pos else pid
         prev = (sent.get(key) or {}).get("s")
+        if prev and inj and inj["status"] == prev:
+            sent[key]["t"] = stamp
         n0 = len(msgs)
         if inj and inj["status"] != prev:
             out = inj["status"] in NOT_PLAYING
@@ -194,7 +178,7 @@ def decide(cfg, injuries, games, sent, now):
             })
             sent[key] = {"s": "ok", "t": stamp}
         mins = (start - now).total_seconds() / 60
-        if inj and inj["status"] not in NOT_PLAYING and mins <= REMIND_MIN and not sent.get(key + ":r"):
+        if inj and inj["status"] not in NOT_PLAYING and mins <= REMIND_MIN and not sent.get(f"{pid}:{g['id']}:r"):
             if len(msgs) == n0:  # se l'avviso è appena partito, il promemoria non serve
                 msgs.append({
                     "title": f"Tra {round(mins)} minuti: {name} ancora {inj['status']}",
@@ -202,7 +186,7 @@ def decide(cfg, injuries, games, sent, now):
                                f"se non è sicuro, valuta il cambio." + sub_hint(pid),
                     "priority": 4 if here in ("cap", "S", "6") else 3, "tags": ["alarm_clock"],
                 })
-            sent[key + ":r"] = {"s": "r", "t": stamp}
+            sent[f"{pid}:{g['id']}:r"] = {"s": "r", "t": stamp}
 
     old = (now - dt.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%dT%H:%MZ")
     sent = {k: v for k, v in sent.items() if v.get("t", "") >= old}
@@ -210,44 +194,40 @@ def decide(cfg, injuries, games, sent, now):
 
 
 # ---------------------------------------------------------------- avvio
-def read_topic():
-    """Il canale scritto in pipeline/notifiche.json (in alternativa al secret NTFY_TOPIC)."""
+def read_config():
+    """pipeline/notifiche.json: {"canale": "...", "rosa": [{pid, name, team, role}], "formazione": {...}?}"""
     path = os.path.join(ROOT, "pipeline", "notifiche.json")
     if not os.path.exists(path):
-        return ""
+        return {}
     with open(path, encoding="utf-8") as f:
-        return (json.load(f).get("canale") or "").strip()
+        return json.load(f)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--prova", action="store_true", help="stampa gli avvisi senza mandarli né salvarli")
+    ap.add_argument("--messaggio", help="manda solo questo messaggio di prova sul canale")
     a = ap.parse_args()
-    topic = os.environ.get("NTFY_TOPIC", "").strip() or read_topic()
+    file_cfg = read_config()
+    topic = os.environ.get("NTFY_TOPIC", "").strip() or (file_cfg.get("canale") or "").strip()
     if not topic:
         print("Nessun canale ntfy (secret NTFY_TOPIC o pipeline/notifiche.json): notifiche spente.")
+        return 0
+    if a.messaggio:
+        ntfy_send(topic, {"title": "Dunk Coach", "message": a.messaggio, "tags": ["basketball"]})
+        return 0
+    cfg = {"roster": file_cfg.get("rosa") or [], "lineup": file_cfg.get("formazione")}
+    if not cfg["roster"]:
+        print("Nessuna rosa in pipeline/notifiche.json.")
         return 0
 
     state = {}
     if os.path.exists(STATE):
         with open(STATE, encoding="utf-8") as f:
             state = json.load(f)
-    try:
-        cfg = ntfy_poll_config(topic)
-    except Exception as e:  # noqa: BLE001
-        print(f"  ! rosa non letta da ntfy ({e}): uso l'ultima salvata")
-        cfg = None
-    if cfg and cfg.get("t", 0) >= (state.get("config") or {}).get("t", 0):
-        state["config"] = cfg
-    cfg = state.get("config")
-    if not cfg:
-        print("Nessuna rosa ricevuta dall'app: aprila e attiva le notifiche in Regole.")
-        return 0
-
     now = dt.datetime.now(dt.timezone.utc)
     msgs, state["sent"] = decide(cfg, fetch_injuries(), fetch_games(now), state.get("sent", {}), now)
-    print(f"Rosa del {dt.datetime.fromtimestamp(cfg.get('t', 0) / 1000, ROME):%d/%m %H:%M}, "
-          f"{len(cfg['roster'])} giocatori: {len(msgs)} avvisi")
+    print(f"Rosa di {len(cfg['roster'])} giocatori: {len(msgs)} avvisi")
     for m in msgs:
         print(f"  - {m['title']} | {m['message']}")
         if not a.prova:
