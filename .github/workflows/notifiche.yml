@@ -1,0 +1,50 @@
+name: Avvisi infortuni
+
+# Ogni 15 minuti nelle ore in cui ci sono partite (UTC: 12-04 = 13-05 in Italia d'inverno).
+# Gira solo se è impostato il secret NTFY_TOPIC (vedi LEGGIMI.md).
+on:
+  schedule:
+    - cron: "*/15 0-4,12-23 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notifiche
+  cancel-in-progress: false
+
+jobs:
+  controlla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.NTFY_TOPIC != ''
+
+      - uses: actions/setup-python@v5
+        if: env.NTFY_TOPIC != ''
+        with:
+          python-version: "3.13"
+
+      # rosa ricevuta dall'app e avvisi già mandati (per non ripeterli)
+      - name: Recupera lo stato
+        if: env.NTFY_TOPIC != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: stato-notifiche
+          key: notifiche-${{ github.run_id }}
+          restore-keys: notifiche-
+
+      - name: Controlla infortuni e manda gli avvisi
+        if: env.NTFY_TOPIC != ''
+        run: python pipeline/notifiche.py
+
+      - name: Salva lo stato
+        if: env.NTFY_TOPIC != '' && hashFiles('stato-notifiche/stato.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: stato-notifiche
+          key: notifiche-${{ github.run_id }}

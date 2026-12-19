@@ -9,7 +9,8 @@ in base alle proiezioni dei punti Dunkest (FPT) per ogni partita.
 |---|---|
 | `pipeline/aggiorna.py` | Scarica i dati (ESPN), calcola gli FPT di ogni partita e le proiezioni, scrive `app/data.json` |
 | `app/` | L'app per iPhone (web app installabile): `index.html`, `app.js`, `optimizer.js`, `style.css` |
-| `test/` | Test dell'ottimizzatore (`node --test test/`) |
+| `pipeline/notifiche.py` | Avvisi infortuni sul telefono (ntfy), ogni 15 minuti (`.github/workflows/notifiche.yml`) |
+| `test/` | Test dell'ottimizzatore (`node --test test/`) e degli avvisi (`python -m unittest discover test`) |
 | `cache/` | Partite già scaricate (non si riscaricano) |
 
 ## Aggiornare i dati
@@ -42,6 +43,26 @@ Risultato attuale (2026-27, giocatori con almeno 15' previsti):
 Cosa è risultato utile: forma recente (~20 partite), difesa avversaria sul ruolo, quote, compagni assenti.
 Cosa non ha migliorato le stime ed è stato azzerato: storico contro la singola squadra, partite a senso unico,
 back-to-back, fattore casa.
+
+## Notifiche infortuni
+
+Se un giocatore della formazione schierata finisce Out, Doubtful o Day-To-Day e la sua squadra gioca nelle
+prossime 36 ore, arriva una notifica sul telefono con l'app gratuita **ntfy**. Arriva di nuovo se lo stato
+cambia, se esce dalla lista infortuni e, se è ancora in dubbio, circa un'ora prima della palla a due.
+Quando possibile propone il cambio (stesso ruolo, in panchina, che gioca e non è fuori).
+
+Attivazione (una volta sola):
+
+1. Nell'app: **Regole → Notifiche → Attiva notifiche**. Viene creato un canale con un nome casuale.
+2. Installa ntfy sull'iPhone, tocca **+** e iscriviti a quel canale.
+3. Su GitHub: Settings → Secrets and variables → Actions → New repository secret,
+   nome `NTFY_TOPIC`, valore il nome del canale.
+4. Nell'app tocca **Manda una notifica di prova**.
+
+Come funziona: l'app pubblica rosa e formazione su `<canale>-rosa` quando cambiano (e ogni 6 ore quando la apri).
+Ogni 15 minuti, dalle 13 alle 5 italiane, GitHub legge l'ultima versione, controlla la lista infortuni ESPN e
+scrive sul canale. Se non hai segnato una formazione con "Ho schierato questa formazione" controlla tutta la rosa.
+GitHub può far partire i controlli programmati con qualche minuto di ritardo.
 
 ## Provare l'app sul PC
 

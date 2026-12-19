@@ -269,3 +269,11 @@ body.locked { overflow: hidden; }
 .plan li { margin: 4px 0; font-size: 15px; }
 .plan li b { font-weight: 600; }
 .plan p { margin: 6px 0 0; }
+
+/* notifiche */
+.steps { margin: 4px 0 10px; padding-left: 20px; }
+.steps li { margin: 8px 0; }
+.steps a { color: var(--ball); }
+.code { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 8px 10px;
+  background: var(--panel2); border-radius: 10px; font: 600 14px/1.3 ui-monospace, Menlo, monospace; word-break: break-all; }
+#notifyStatus { font-weight: 500; }

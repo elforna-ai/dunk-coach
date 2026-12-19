@@ -41,7 +41,98 @@ function loadState() {
   } catch (e) { /* stato nuovo */ }
   return { settings: { ...DEFAULT_SETTINGS }, roster: null, turns: [], lineup: null, tab: "form", playersDate: null, roleFilter: "" };
 }
-const save = () => localStorage.setItem(LS, JSON.stringify(state));
+const save = () => { localStorage.setItem(LS, JSON.stringify(state)); syncNotify(); };
+
+// ------------------------------------------------------------------ notifiche (ntfy)
+// L'app pubblica rosa e formazione schierata sul canale "<canale>-rosa"; ogni 15 minuti
+// GitHub (pipeline/notifiche.py) le legge, controlla gli infortuni e scrive sul canale "<canale>".
+const NTFY = "https://ntfy.sh";
+const REPO_SECRETS = "https://github.com/elforna-ai/dunk-coach/settings/secrets/actions/new";
+const NTFY_APP = "https://apps.apple.com/app/ntfy/id1625396347";
+function notifyConfig() {
+  if (!state.roster || !data) return null;
+  const roster = state.roster.map(({ pid, role }) => {
+    const p = data.players[pid] || {};
+    return { pid, role, name: p.name || pid, team: p.team || "" };
+  });
+  const L = state.lineup;
+  const lineup = L && L.starters.length ? { starters: L.starters, sixth: L.sixth, bench: L.bench, captain: L.captain } : null;
+  return { v: 1, roster, lineup };
+}
+let notifyTimer = null;
+function syncNotify(force = false) {
+  const n = state.notify;
+  if (!n || !n.topic) return;
+  const cfg = notifyConfig();
+  if (!cfg) return;
+  const sig = JSON.stringify(cfg);
+  // si rimanda se è cambiato qualcosa, o dopo 6 ore (ntfy tiene i messaggi 12 ore)
+  if (!force && sig === n.sig && Date.now() - (n.sentAt || 0) < 6 * 3600e3) return;
+  clearTimeout(notifyTimer);
+  notifyTimer = setTimeout(async () => {
+    try {
+      const r = await fetch(`${NTFY}/${encodeURIComponent(n.topic)}-rosa`, { method: "POST", body: JSON.stringify({ ...cfg, t: Date.now() }) });
+      if (!r.ok) throw new Error(r.status);
+      n.sig = sig; n.sentAt = Date.now(); n.error = null;
+    } catch (e) { n.error = String(e.message || e); }
+    localStorage.setItem(LS, JSON.stringify(state));
+    if (state.tab === "settings" && $("#notifyStatus")) $("#notifyStatus").innerHTML = notifyStatus();
+  }, force ? 0 : 1500);
+}
+function notifyStatus() {
+  const n = state.notify || {};
+  if (n.error) return `<span class="neg">Invio non riuscito (${esc(n.error)}): riprova con la rete.</span>`;
+  if (!n.sentAt) return "Rosa non ancora inviata.";
+  const L = state.lineup, who = L && L.starters.length ? "formazione schierata (10 giocatori)" : "tutta la rosa (nessuna formazione segnata)";
+  return `Controllo su: ${who}. Inviata ${esc(fmtTime(new Date(n.sentAt)))}.`;
+}
+function randomTopic() {
+  const a = "abcdefghijkmnpqrstuvwxyz23456789", b = crypto.getRandomValues(new Uint8Array(14));
+  return "dunkcoach-" + [...b].map(x => a[x % a.length]).join("");
+}
+function notifyCard() {
+  const n = state.notify || {};
+  if (!n.topic) return `<h2>Notifiche <small>infortuni sul telefono</small></h2><div class="card">
+      <p class="small">Ti avvisa se un giocatore della formazione schierata finisce Out o Day-To-Day prima della sua partita,
+      e di nuovo un'ora prima della palla a due se è ancora in dubbio. Funziona anche ad app chiusa.</p>
+      <button class="btn" id="notifyOn">Attiva notifiche</button></div>`;
+  const copy = (id, label) => `<button class="btn small sec" data-copy="${id}">${label}</button>`;
+  return `<h2>Notifiche <small>infortuni sul telefono</small></h2><div class="card small">
+      <ol class="steps">
+        <li>Installa l'app gratuita <a href="${NTFY_APP}" target="_blank" rel="noopener">ntfy</a>.</li>
+        <li>In ntfy tocca <b>+</b> e iscriviti al canale<div class="code">${esc(n.topic)} ${copy("topic", "Copia")}</div></li>
+        <li>Una volta sola: su GitHub <a href="${REPO_SECRETS}" target="_blank" rel="noopener">crea il secret</a>
+          <b>NTFY_TOPIC</b> con lo stesso nome del canale.</li>
+      </ol>
+      <div class="kv"><span>Stato</span><span id="notifyStatus">${notifyStatus()}</span></div>
+      <p class="muted">Rosa e formazione si inviano da sole quando le cambi: segna sempre la formazione con "Ho schierato questa formazione".
+      Il nome del canale è la tua chiave: non condividerlo.</p>
+      <button class="btn sec" id="notifyTest">Manda una notifica di prova</button>
+      <button class="btn sec" id="notifyOff" style="margin-top:8px">Disattiva</button></div>`;
+}
+function bindNotify() {
+  const on = $("#notifyOn");
+  if (on) on.onclick = () => { state.notify = { topic: randomTopic() }; save(); render(); };
+  document.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(state.notify.topic); b.textContent = "Copiato"; }
+    catch (e) { prompt("Copia il nome del canale:", state.notify.topic); }
+  });
+  const t = $("#notifyTest");
+  if (t) t.onclick = async () => {
+    t.disabled = true;
+    try {
+      const r = await fetch(NTFY, { method: "POST", body: JSON.stringify({ topic: state.notify.topic, title: "Dunk Coach",
+        message: "Notifiche attive: ti scrivo qui se un tuo giocatore è in dubbio prima della partita.", tags: ["basketball"] }) });
+      t.textContent = r.ok ? "Inviata: controlla ntfy" : `Errore ${r.status}`;
+    } catch (e) { t.textContent = "Invio non riuscito: controlla la rete"; }
+    syncNotify(true);
+  };
+  const off = $("#notifyOff");
+  if (off) off.onclick = () => {
+    if (!confirm("Disattivare le notifiche? Ricordati di togliere anche il secret NTFY_TOPIC su GitHub.")) return;
+    state.notify = null; save(); render();
+  };
+}
 
 // ------------------------------------------------------------------ utilità
 const $ = s => document.querySelector(s);
@@ -524,6 +615,7 @@ function viewSettings() {
       <input type="checkbox" data-chk="restAverage" ${S.restAverage ? "checked" : ""}></div></div>
     <h2>Moduli ammessi <small>guardie-ali-centri</small></h2><div class="card">${ALL.map(f =>
       `<div class="set"><div>${f}</div><input type="checkbox" data-form="${f}" ${S.formations.includes(f) ? "checked" : ""}></div>`).join("")}</div>
+    ${notifyCard()}
     <h2>Dati</h2><div class="card small">
       <div class="kv"><span>Aggiornati</span><span>${esc(fmtTime(dataTime()))} (${dataAge()})</span></div>
       <div class="kv"><span>Giocatori nei dati</span><span>${Object.keys(data.players).length}</span></div>
@@ -533,6 +625,7 @@ function viewSettings() {
       <button class="btn sec" id="reseed">Ripristina rosa e formazione iniziali</button>
       <button class="btn sec" id="retaken" style="margin-top:8px">Ripristina elenco giocatori delle altre squadre</button></div>`;
   $("#view").innerHTML = h;
+  bindNotify();
   const saved = el => { const r = el.closest(".set"); r.classList.remove("ok"); void r.offsetWidth; r.classList.add("ok"); };
   document.querySelectorAll("[data-set]").forEach(i => i.onchange = () => {
     const v = parseFloat(String(i.value).replace(",", "."));
@@ -675,6 +768,7 @@ async function loadData() {
   } finally { $("#refresh").classList.remove("busy"); hideSplash(); }
   if (!state.roster) seedRoster();
   if (!state.taken) seedTaken();
+  syncNotify();
   render();
 }
 
