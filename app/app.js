@@ -773,7 +773,25 @@ async function loadData() {
 }
 
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; save(); window.scrollTo(0, 0); render(); });
-$("#refresh").onclick = loadData;
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+// Su iPhone l'app sulla schermata Home resta in memoria e non ricarica il codice da sola:
+// quando torni nell'app o premi aggiorna si controlla se c'è una versione nuova e, se c'è, si ricarica.
+let swReg = null;
+const checkUpdate = () => swReg && swReg.update().catch(() => {});
+$("#refresh").onclick = () => { checkUpdate(); loadData(); };
+if ("serviceWorker" in navigator) {
+  const hadController = !!navigator.serviceWorker.controller; // alla prima installazione non serve ricaricare
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register("sw.js").then(r => { swReg = r; }).catch(() => {});
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  checkUpdate();
+  if (data && Date.now() - dataTime() > 30 * 60e3) loadData(); // dati di più di mezz'ora fa: riscarica
+});
 render();
 loadData();

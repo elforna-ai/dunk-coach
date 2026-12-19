@@ -10,7 +10,7 @@ in base alle proiezioni dei punti Dunkest (FPT) per ogni partita.
 | `pipeline/aggiorna.py` | Scarica i dati (ESPN), calcola gli FPT di ogni partita e le proiezioni, scrive `app/data.json` |
 | `app/` | L'app per iPhone (web app installabile): `index.html`, `app.js`, `optimizer.js`, `style.css` |
 | `pipeline/notifiche.py` | Avvisi infortuni sul telefono (ntfy), ogni 15 minuti (`.github/workflows/notifiche.yml`) |
-| `test/` | Test dell'ottimizzatore (`node --test test/`) e degli avvisi (`python -m unittest discover test`) |
+| `test/` | Test dell'ottimizzatore (`node --test test/*.mjs`) e degli avvisi (`python -m unittest discover test`) |
 | `cache/` | Partite già scaricate (non si riscaricano) |
 
 ## Aggiornare i dati
