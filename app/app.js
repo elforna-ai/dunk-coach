@@ -2,6 +2,7 @@ import { giornataValues, optimize, scoreLineup, reserveRoles, turnPlan, LINEUP_R
 
 // ------------------------------------------------------------------ stato
 const LS = "dunkcoach.v1";
+const APP_VERSION = 15; // tienilo uguale al numero di CACHE in sw.js
 const DEFAULT_SETTINGS = {
   captainMult: 2, sixthMult: 1, benchMult: 0.5, benchSize: 4, restAverage: true,
   formations: ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"], // Guardie-Ali-Centri
@@ -619,6 +620,7 @@ function viewSettings() {
     <h2>Dati</h2><div class="card small">
       <div class="kv"><span>Aggiornati</span><span>${esc(fmtTime(dataTime()))} (${dataAge()})</span></div>
       <div class="kv"><span>Giocatori nei dati</span><span>${Object.keys(data.players).length}</span></div>
+      <div class="kv"><span>Versione app</span><span>${APP_VERSION}</span></div>
       <div class="kv"><span>Fonte</span><span>ESPN (box score, quote, infortuni)</span></div>
       <p class="muted">Punteggio: punti +1, rimb. dif. +1, rimb. off. +1,25, assist +1,5, recuperi +1,5, perse −1,5, stoppate +1,5, tiri e liberi sbagliati −1, bonus triple 3/4/5+, doppie/triple doppie +5/+10, quintetto +1, vittoria +5%.</p>
       ${modelCheck()}
