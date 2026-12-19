@@ -210,13 +210,22 @@ def decide(cfg, injuries, games, sent, now):
 
 
 # ---------------------------------------------------------------- avvio
+def read_topic():
+    """Il canale scritto in pipeline/notifiche.json (in alternativa al secret NTFY_TOPIC)."""
+    path = os.path.join(ROOT, "pipeline", "notifiche.json")
+    if not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8") as f:
+        return (json.load(f).get("canale") or "").strip()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--prova", action="store_true", help="stampa gli avvisi senza mandarli né salvarli")
     a = ap.parse_args()
-    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    topic = os.environ.get("NTFY_TOPIC", "").strip() or read_topic()
     if not topic:
-        print("NTFY_TOPIC non impostato: notifiche spente (vedi LEGGIMI.md).")
+        print("Nessun canale ntfy (secret NTFY_TOPIC o pipeline/notifiche.json): notifiche spente.")
         return 0
 
     state = {}

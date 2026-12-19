@@ -55,8 +55,9 @@ Attivazione (una volta sola):
 
 1. Nell'app: **Regole → Notifiche → Attiva notifiche**. Viene creato un canale con un nome casuale.
 2. Installa ntfy sull'iPhone, tocca **+** e iscriviti a quel canale.
-3. Su GitHub: Settings → Secrets and variables → Actions → New repository secret,
-   nome `NTFY_TOPIC`, valore il nome del canale.
+3. Su GitHub scrivi il nome del canale in `pipeline/notifiche.json` (`{"canale": "dunkcoach-..."}`).
+   Il repository è pubblico, quindi il nome si vede: chi lo legge potrebbe vedere la rosa o mandare notifiche false.
+   Per tenerlo nascosto, usa invece il secret `NTFY_TOPIC` (Settings → Secrets and variables → Actions).
 4. Nell'app tocca **Manda una notifica di prova**.
 
 Come funziona: l'app pubblica rosa e formazione su `<canale>-rosa` quando cambiano (e ogni 6 ore quando la apri).

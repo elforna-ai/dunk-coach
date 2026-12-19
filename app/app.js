@@ -2,7 +2,7 @@ import { giornataValues, optimize, scoreLineup, reserveRoles, turnPlan, LINEUP_R
 
 // ------------------------------------------------------------------ stato
 const LS = "dunkcoach.v1";
-const APP_VERSION = 15; // tienilo uguale al numero di CACHE in sw.js
+const APP_VERSION = 16; // tienilo uguale al numero di CACHE in sw.js
 const DEFAULT_SETTINGS = {
   captainMult: 2, sixthMult: 1, benchMult: 0.5, benchSize: 4, restAverage: true,
   formations: ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"], // Guardie-Ali-Centri
@@ -102,8 +102,8 @@ function notifyCard() {
       <ol class="steps">
         <li>Installa l'app gratuita <a href="${NTFY_APP}" target="_blank" rel="noopener">ntfy</a>.</li>
         <li>In ntfy tocca <b>+</b> e iscriviti al canale<div class="code">${esc(n.topic)} ${copy("topic", "Copia")}</div></li>
-        <li>Una volta sola: su GitHub <a href="${REPO_SECRETS}" target="_blank" rel="noopener">crea il secret</a>
-          <b>NTFY_TOPIC</b> con lo stesso nome del canale.</li>
+        <li>Una volta sola: il nome del canale va scritto su GitHub nel file <b>pipeline/notifiche.json</b>
+          (o nel <a href="${REPO_SECRETS}" target="_blank" rel="noopener">secret</a> <b>NTFY_TOPIC</b>).</li>
       </ol>
       <div class="kv"><span>Stato</span><span id="notifyStatus">${notifyStatus()}</span></div>
       <p class="muted">Rosa e formazione si inviano da sole quando le cambi: segna sempre la formazione con "Ho schierato questa formazione".
@@ -130,7 +130,7 @@ function bindNotify() {
   };
   const off = $("#notifyOff");
   if (off) off.onclick = () => {
-    if (!confirm("Disattivare le notifiche? Ricordati di togliere anche il secret NTFY_TOPIC su GitHub.")) return;
+    if (!confirm("Disattivare le notifiche? Ricordati di togliere il canale anche da GitHub (pipeline/notifiche.json).")) return;
     state.notify = null; save(); render();
   };
 }
