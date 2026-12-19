@@ -3,3 +3,4 @@ app/data.json
 __pycache__/
 .claude/
 stato-notifiche/
+app/widget.json

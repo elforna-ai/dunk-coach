@@ -38,6 +38,13 @@ jobs:
       - name: Scarica i dati e calcola le proiezioni
         run: python pipeline/aggiorna.py
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Formazione consigliata per il widget dell'iPhone (app/widget.json)
+        run: node pipeline/widget.mjs
+
       - name: Salva le partite scaricate
         if: always()
         uses: actions/cache/save@v4
