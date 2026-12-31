@@ -8,7 +8,10 @@ const SEED = [
   ["Nurkic", "UTA", "C", "S", "cap"], ["Antetokounmpo", "MIA", "A", "S"], ["Lendeborg", "GSW", "A", "S"], ["Mitchell", "MIA", "G", "S"], ["Jerome", "MEM", "G", "S"],
   ["Cissoko", "POR", "G", "6"], ["Proctor", "CLE", "G", "B"], ["Bryant", "CLE", "C", "B"], ["Thybulle", "LAL", "A", "B"], ["Martin", "DAL", "A", "B"],
 ];
-const SEED_COACH = "UTA";
+const SEED_COACH = "UTA", SEED_CASH = 0.1;
+// prezzi degli allenatori prima della giornata 27 (31/12/2026): poi si correggono nella scheda Squadra
+const SEED_COACHES = { SAS: 11.9, BOS: 10.7, HOU: 10.1, LAL: 9.9, MIN: 9.9, NYK: 9.4, DET: 9.4, OKC: 9.3, PHI: 9, MIA: 8.8, DEN: 8.5, DAL: 8.3, ATL: 8.3, IND: 7.7, CLE: 7.5,
+  MEM: 7.2, POR: 7.2, ORL: 7.2, TOR: 6.9, GSW: 6.6, PHX: 6, CHA: 5.9, BKN: 5.8, WAS: 5.5, CHI: 4.9, UTA: 4.8, MIL: 4, LAC: 4, NOP: 4, SAC: 4 };
 const NEED = { G: 4, A: 4, C: 2 };
 const ROLES = [["G", "guardie"], ["A", "ali"], ["C", "centri"]];
 
@@ -28,7 +31,7 @@ export function createGlobale(x) {
   const empty = () => ({ roster: [], coach: null, cash: null, pass: false, coachPrices: {}, lineup: null, horizon: 5 });
 
   function seed() {
-    const g = { ...empty(), tab: (G() || {}).tab || "form", coach: SEED_COACH, lineup: { starters: [], sixth: null, bench: [], captain: null }, missing: [] };
+    const g = { ...empty(), tab: (G() || {}).tab || "form", coach: SEED_COACH, cash: SEED_CASH, coachPrices: { ...SEED_COACHES }, lineup: { starters: [], sixth: null, bench: [], captain: null }, missing: [] };
     for (const [sur, team, role, slot, cap] of SEED) {
       const pid = findPid(sur, team);
       if (!pid) { g.missing.push(`${sur} (${team})`); continue; }
