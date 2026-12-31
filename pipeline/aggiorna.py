@@ -39,7 +39,9 @@ CURRENT = "2026-27"
 TEAM_FIX = {"NY": "NYK", "GS": "GSW", "SA": "SAS", "NO": "NOP", "UTAH": "UTA", "WSH": "WAS"}
 
 from modello import AVAIL, DEFAULT, Model, OldSeason, prev_day  # noqa: E402
-from calendario import build_calendar  # noqa: E402
+from calendario import build_calendar, last_played_week  # noqa: E402
+from allenatori import build_coaches  # noqa: E402
+from crediti import build_credits  # noqa: E402
 
 
 # ---------------------------------------------------------------- utilità
@@ -343,6 +345,7 @@ def build(cur_events, cur_games, old_games, injuries, today, params, check=None)
         "games": games_out,
         "players": m.players,
         "projections": projections,
+        "coaches": build_coaches(cur_games, games_out),
     }
 
 
@@ -374,6 +377,17 @@ def main():
                 data["calendar"] = json.load(f).get("calendar", [])
         except Exception:  # noqa: BLE001
             data["calendar"] = []
+    # campionato globale: quotazioni in crediti (se il sito non risponde tengo le precedenti)
+    try:
+        data["credits"] = build_credits(data["players"], last_played_week())
+        print(f"Quotazioni Dunkest: {len(data['credits'])} giocatori")
+    except Exception as e:  # noqa: BLE001
+        print(f"Quotazioni Dunkest non disponibili ({e}): tengo le precedenti")
+        try:
+            with open(OUT, encoding="utf-8") as f:
+                data["credits"] = json.load(f).get("credits", {})
+        except Exception:  # noqa: BLE001
+            data["credits"] = {}
     # avvisi infortuni: l'app mostra il canale e confronta la rosa controllata con la tua
     try:
         with open(os.path.join(ROOT, "pipeline", "notifiche.json"), encoding="utf-8") as f:

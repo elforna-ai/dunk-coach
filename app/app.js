@@ -1,8 +1,9 @@
 import { giornataValues, optimize, scoreLineup, reserveRoles, turnPlan, LINEUP_ROLES, ROLE_LABEL } from "./optimizer.js";
+import { createGlobale } from "./globale.js";
 
 // ------------------------------------------------------------------ stato
 const LS = "dunkcoach.v1";
-const APP_VERSION = 17; // tienilo uguale al numero di CACHE in sw.js
+const APP_VERSION = 18; // tienilo uguale al numero di CACHE in sw.js
 const DEFAULT_SETTINGS = {
   captainMult: 2, sixthMult: 1, benchMult: 0.5, benchSize: 4, restAverage: true,
   formations: ["1-2-2", "1-3-1", "2-1-2", "2-2-1", "3-1-1"], // Guardie-Ali-Centri
@@ -214,10 +215,19 @@ function matchText(v, short = false) {
 }
 
 // ------------------------------------------------------------------ viste
+const isG = () => state.mode === "globale"; // due campionati: lega tra amici e classifica globale
+const activeRoster = () => (isG() ? state.g && state.g.roster : state.roster) || [];
+const globale = createGlobale({ $, $$: s => document.querySelectorAll(s), state, save, render, data: () => data, esc, norm, avatar, injTag, matchText, shortName, headshot: p => headshot(p), initials: n => initials(n),
+  fmtDay, fmtTime, dataAge, dataTime, nextDeadline, currentWeekIdx, findPid, roleCount, COURT_SVG, ICON_X });
 function render() {
-  document.querySelectorAll(".tabs button").forEach(b => { const on = b.dataset.tab === state.tab; b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
+  document.querySelectorAll("[data-mode]").forEach(b => { const on = (b.dataset.mode === "globale") === isG(); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  $("#tabsAmici").hidden = isG(); $("#tabsGlobale").hidden = !isG();
+  if (isG() && data) globale.init();
+  const tab = isG() ? "g-" + ((state.g && state.g.tab) || "form") : state.tab;
+  document.querySelectorAll(".tabs button").forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
   if (!data) { $("#view").innerHTML = `<div class="card muted">Caricamento dati…</div>`; return; }
-  ({ form: viewForm, players: viewPlayers, roster: viewRoster, fa: viewFreeAgents, settings: viewSettings })[state.tab]();
+  if (isG()) globale.views[state.g.tab || "form"]();
+  else ({ form: viewForm, players: viewPlayers, roster: viewRoster, fa: viewFreeAgents, settings: viewSettings })[state.tab]();
   // tutto ciò che apre una scheda giocatore è raggiungibile da tastiera e VoiceOver
   document.querySelectorAll("#view [data-pid]").forEach(el => { el.setAttribute("role", "button"); el.tabIndex = 0; });
 }
@@ -606,9 +616,10 @@ function factorRow(label, detail, f) {
 function openPlayer(pid) {
   const p = data.players[pid];
   if (!p) return;
-  const role = (state.roster.find(r => r.pid === pid) || {}).role || (p.pos === "F" ? "A" : p.pos);
+  const role = (activeRoster().find(r => r.pid === pid) || {}).role || (p.pos === "F" ? "A" : p.pos);
   const s = p.stats || {};
-  const mine = state.roster.some(r => r.pid === pid);
+  const mine = activeRoster().some(r => r.pid === pid);
+  const price = isG() && globale.credit(pid);
 
   let h = `<div class="prof-head">
       <div class="prof-photo"><span>${esc(initials(p.name))}</span>
@@ -624,6 +635,9 @@ function openPlayer(pid) {
   // numeri principali
   const tile = (v, l) => `<div class="tile"><b>${v ?? "–"}</b><span>${l}</span></div>`;
   h += `<div class="tiles hero">${tile(p.avg, "FPT media")}${tile(p.minProj + "'", "minuti previsti")}${tile(Math.round(p.startP * 100) + "%", "da titolare")}</div>`;
+
+  if (price) h += `<div class="card" style="margin-top:12px"><div class="kv"><span>Quotazione Dunkest</span><span>${price.cr} crediti</span></div>
+    <div class="kv"><span>Ultime 5 giornate</span><span class="${price.d > 0 ? "pos" : price.d < 0 ? "neg" : ""}">${price.d > 0 ? "+" : ""}${price.d}</span></div></div>`;
 
   // andamento ultime partite
   const played = p.log.filter(l => !l.dnp);
@@ -720,9 +734,10 @@ async function loadData() {
   render();
 }
 
-document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; save(); window.scrollTo(0, 0); render(); });
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { const t = b.dataset.tab; if (t.startsWith("g-")) { if (!state.g) return; state.g.tab = t.slice(2); } else state.tab = t; save(); window.scrollTo(0, 0); render(); });
 // Su iPhone l'app sulla schermata Home resta in memoria e non ricarica il codice da sola:
 // quando torni nell'app o premi aggiorna si controlla se c'è una versione nuova e, se c'è, si ricarica.
+document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { state.mode = b.dataset.mode; save(); window.scrollTo(0, 0); render(); });
 let swReg = null;
 const checkUpdate = () => swReg && swReg.update().catch(() => {});
 $("#refresh").onclick = () => { checkUpdate(); loadData(); };

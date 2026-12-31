@@ -9,6 +9,8 @@ in base alle proiezioni dei punti Dunkest (FPT) per ogni partita.
 |---|---|
 | `pipeline/aggiorna.py` | Scarica i dati (ESPN), calcola gli FPT di ogni partita e le proiezioni, scrive `app/data.json` |
 | `app/` | L'app per iPhone (web app installabile): `index.html`, `app.js`, `optimizer.js`, `style.css` |
+| `app/globale.js`, `app/mercato.js` | Sezione **Globale**: campionato contro tutti, con crediti, allenatore e scambi |
+| `pipeline/crediti.py`, `pipeline/allenatori.py` | Quotazioni Dunkest dei giocatori e punti attesi degli allenatori |
 | `pipeline/notifiche.py` | Avvisi infortuni sul telefono (ntfy), ogni 15 minuti (`.github/workflows/notifiche.yml`) |
 | `test/` | Test dell'ottimizzatore (`node --test test/*.mjs`) e degli avvisi (`python -m unittest discover test`) |
 | `cache/` | Partite già scaricate (non si riscaricano) |
@@ -43,6 +45,17 @@ Risultato attuale (2026-27, giocatori con almeno 15' previsti):
 Cosa è risultato utile: forma recente (~20 partite), difesa avversaria sul ruolo, quote, compagni assenti.
 Cosa non ha migliorato le stime ed è stato azzerato: storico contro la singola squadra, partite a senso unico,
 back-to-back, fattore casa.
+
+## Campionato globale
+
+In alto si passa da **Amici** a **Globale**; le due squadre sono separate. Regole diverse: 10 giocatori e un allenatore,
+niente tribuna, capitano ×1,5, massimo 3 della stessa squadra NBA, crediti e −5 punti per ogni scambio.
+
+- **Mercato** cerca gli scambi che danno più punti nelle prossime giornate, tolto il malus e dentro i crediti (`planTrades`).
+- Quotazioni e ruoli dei giocatori arrivano da Dunkest. I prezzi degli **allenatori** non sono pubblici: si scrivono nella scheda
+  Squadra, insieme ai crediti rimasti. Restano salvati solo sul telefono.
+- Il voto atteso dell'allenatore viene dalle quote (o dalla forza delle squadre): sulle prime 491 partite 2026-27
+  la media prevista è 4,5 punti e quella vera 4,5.
 
 ## Notifiche infortuni
 

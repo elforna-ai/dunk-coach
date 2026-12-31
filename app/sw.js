@@ -1,6 +1,6 @@
 // Cache dell'app per l'uso offline; i dati vengono sempre presi freschi quando c'è rete.
-const CACHE = "dunkcoach-v17";
-const SHELL = ["./", "index.html", "style.css", "app.js", "optimizer.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
+const CACHE = "dunkcoach-v18";
+const SHELL = ["./", "index.html", "style.css", "app.js", "optimizer.js", "globale.js", "mercato.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(
